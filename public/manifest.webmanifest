@@ -1,0 +1,16 @@
+{
+  "name": "Fiorivalle",
+  "short_name": "Fiorivalle",
+  "description": "Scava un ruscello e guarda la valle fiorire.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#e7d3ae",
+  "theme_color": "#6e8f54",
+  "lang": "it",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
