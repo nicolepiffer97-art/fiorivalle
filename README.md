@@ -14,7 +14,7 @@ Sul telefono, in verticale:
 - **Oggetti**: alberi, fiori, ponte, mulino, pozzo, barca, galline, pecore, lanterna, panchina, arnia. Si posano toccando la valle.
 - Il **ponte** unisce le rive quando il fiume taglia la valle da cima a fondo. Il **mulino**, se la corrente lo tocca, attira più famiglie. Il **pozzo** fa crescere un’oasi anche lontano dall’acqua.
 - Tocca una persona o una casa per sapere come si chiama e cosa sta facendo.
-- Due dita spostano e ingrandiscono la valle. La rotella del mouse fa lo stesso.
+- Un dito scava. Due dita: pizzica per ingrandire, trascina per spostare, ruota per girare intorno all’isola. Sul computer la rotella ingrandisce, il tasto destro o il centrale ruotano, Maiusc+trascina sposta.
 - I **traguardi** sono leggeri: il ruscello, il verde, i vicini, le quattro stagioni.
 - Il tempo passa da solo: alba, giorno, tramonto, notte, poi primavera, estate, autunno, inverno.
 - I **suoni** sono generati nel browser, spenti all’inizio. Si accendono dal pulsante in alto.

@@ -2,11 +2,11 @@ import { createWorld } from './sim.js'
 
 const KEY = 'fiorivalle-save-v2'
 
-function pack(floats) {
+function pack(floats, scale = 8) {
   const bytes = new Uint8Array(floats.length * 2)
   const view = new DataView(bytes.buffer)
   for (let i = 0; i < floats.length; i++) {
-    const v = Math.max(0, Math.min(8, floats[i])) / 8
+    const v = Math.max(0, Math.min(scale, floats[i])) / scale
     view.setUint16(i * 2, Math.round(v * 65535), true)
   }
   let binary = ''
@@ -28,13 +28,18 @@ function unpack(value, target, scale = 8) {
 
 export function serialize(world) {
   return {
-    v: 2,
+    v: 3,
     seed: world.seed,
+    level: world.levelIndex || 0,
     time: world.time,
     simTime: world.simTime,
     h: pack(world.h),
     w: pack(world.w),
+    green: pack(world.green, 1),
+    moisture: pack(world.moisture, 1),
+    wetTime: pack(world.wetTime, 240),
     springs: world.springs,
+    plants: world.plants,
     houses: world.houses,
     villagers: world.villagers,
     history: world.history.slice(-1500)
@@ -42,16 +47,21 @@ export function serialize(world) {
 }
 
 export function hydrate(data) {
-  if (!data || data.v !== 2) throw new Error('salvataggio illeggibile')
-  const world = createWorld(data.seed)
+  if (!data || (data.v !== 2 && data.v !== 3)) throw new Error('salvataggio illeggibile')
+  const world = createWorld(data.seed, data.level || 0)
   unpack(data.h, world.h)
   unpack(data.w, world.w, 8)
+  if (data.green) unpack(data.green, world.green, 1)
+  if (data.moisture) unpack(data.moisture, world.moisture, 1)
+  if (data.wetTime) unpack(data.wetTime, world.wetTime, 240)
   world.springs = data.springs?.length ? data.springs : world.springs
+  if (data.plants) world.plants = data.plants
   world.houses = data.houses || []
   world.villagers = data.villagers || []
   world.history = data.history || []
   world.time = data.time ?? world.time
   world.simTime = data.simTime ?? 0
+  world.levelIndex = data.level || 0
   return world
 }
 

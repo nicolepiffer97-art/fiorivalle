@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CELL, N, applyBrush, createWorld, placeSpring, step } from '../src/sim.js'
+import { CELL, N, applyBrush, createWorld, goalProgress, placeSpring, step } from '../src/sim.js'
 
 function wetFar(world, spring, minCells) {
   let far = 0
@@ -64,6 +64,43 @@ test('una conca trattiene l’acqua', () => {
   for (let i = 0; i < 30; i++) step(world, 0.05)
   const { ix, iz } = { ix: Math.round(x / CELL), iz: Math.round(z / CELL) }
   assert.ok(world.w[iz * N + ix] > 0.08)
+})
+
+test('il sole asciuga l’acqua e alza il vapore', () => {
+  const world = createWorld(3)
+  const spring = world.springs[0]
+  const i = spring.iz * N + spring.ix
+  const before = world.w[i]
+  applyBrush(world, spring.ix * CELL, spring.iz * CELL, 'sun', 1.8, 1.3, 0.2)
+  assert.ok(world.w[i] < before * 0.7, `acqua ${world.w[i]} da ${before}`)
+  assert.ok(world.steam.length > 0)
+  step(world, 0.05)
+  assert.ok(world.w[i] < before * 0.85, 'la sorgente riempie subito')
+})
+
+test('la pioggia bagna subito', () => {
+  const world = createWorld(3)
+  const spring = world.springs[0]
+  const ix = spring.ix + 12
+  const iz = spring.iz
+  const i = iz * N + ix
+  const before = world.w[i]
+  applyBrush(world, ix * CELL, iz * CELL, 'rain', 1.4, 1.2, 0.05)
+  assert.ok(world.w[i] > before + 0.04)
+  assert.ok(world.moisture[i] > 0.3)
+})
+
+test('il primo obiettivo è il laghetto', () => {
+  const world = createWorld(5, 0)
+  assert.ok(world.target)
+  assert.ok(goalProgress(world) < 0.6)
+  const t = world.target
+  for (let z = t.iz - 8; z <= t.iz + 8; z++) {
+    for (let x = t.ix - 8; x <= t.ix + 8; x++) {
+      if (Math.hypot(x - t.ix, z - t.iz) * CELL <= t.r) world.w[z * N + x] = 0.2
+    }
+  }
+  assert.ok(goalProgress(world) >= 1)
 })
 
 test('le case guardano l’acqua e crollano se scavi sotto', () => {

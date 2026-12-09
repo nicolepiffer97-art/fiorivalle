@@ -26,7 +26,11 @@
         </div>
         <button id="complete" type="button">Complete</button>
         <div id="people" aria-live="polite"><strong id="peopleCount">0</strong><span>abitanti</span></div>
+        <button id="help" type="button" aria-label="Suggerimenti">?</button>
       </div>
+      <div id="goalCard"><p id="goalText"></p></div>
+      <button id="hint" type="button" hidden><p id="hintText"></p></button>
+      <p id="toolLabel" aria-live="polite"></p>
       <div id="bottom">
         <label class="slider">
           <input id="size" type="range" min="0.7" max="3.4" step="0.05" value="1.6" />
@@ -34,11 +38,11 @@
         </label>
         <div id="tools" role="toolbar" aria-label="Strumenti">
           <button type="button" data-tool="dig" aria-pressed="true" aria-label="Scava"><svg viewBox="0 0 32 32"><path d="M10 22l8-12 3 2-6 11z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M18 10l4-3 2 2-3 3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><i>1</i></button>
-          <button type="button" data-tool="mound" aria-label="Rialza"><svg viewBox="0 0 32 32"><path d="M5 23c4-2 6-9 11-9s7 7 11 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><i>2</i></button>
-          <button type="button" data-tool="smooth" aria-label="Liscia"><svg viewBox="0 0 32 32"><path d="M4 13c3 3 5 3 8 0s5-3 8 0 5 3 8 0M4 20c3 3 5 3 8 0s5-3 8 0 5 3 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><i>3</i></button>
+          <button type="button" data-tool="mound" aria-label="Alza"><svg viewBox="0 0 32 32"><path d="M5 23c4-2 6-9 11-9s7 7 11 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><i>2</i></button>
+          <button type="button" data-tool="smooth" aria-label="Leviga"><svg viewBox="0 0 32 32"><path d="M4 13c3 3 5 3 8 0s5-3 8 0 5 3 8 0M4 20c3 3 5 3 8 0s5-3 8 0 5 3 8 0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><i>3</i></button>
           <button type="button" data-tool="plateau" aria-label="Spiana"><svg viewBox="0 0 32 32"><path d="M6 24l6-10h8l6 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><i>4</i></button>
           <button type="button" data-tool="rain" aria-label="Pioggia"><svg viewBox="0 0 32 32"><path d="M8 16a6 6 0 0 1 11-3 5 5 0 0 1 6 4H8z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 21l-1 4M17 21l-1 4M22 21l-1 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><i>5</i></button>
-          <button type="button" data-tool="sun" aria-label="Sole"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 6v3M16 23v3M6 16h3M23 16h3M9 9l2 2M21 21l2 2M23 9l-2 2M11 21l-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><i>6</i></button>
+          <button type="button" data-tool="sun" aria-label="Sole, asciuga l'acqua"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 6v3M16 23v3M6 16h3M23 16h3M9 9l2 2M21 21l2 2M23 9l-2 2M11 21l-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><i>6</i></button>
           <button type="button" data-tool="spring" aria-label="Sorgente"><svg viewBox="0 0 32 32"><path d="M16 6c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><i>7</i></button>
         </div>
         <label class="slider right">
