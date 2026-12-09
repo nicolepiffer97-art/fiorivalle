@@ -80,33 +80,35 @@ export function createRenderer(canvas) {
 
   const scene = new THREE.Scene()
   scene.background = SKY.clone()
-  scene.fog = new THREE.FogExp2('#f4d7cc', 0.028)
+  scene.fog = new THREE.FogExp2('#f4d7cc', 0.0032)
 
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 180)
-  const target = new THREE.Vector3(SIZE / 2, 1.3, SIZE / 2)
-  const view = { dist: mobile ? 20 : 24, yaw: 0.72 }
+  const camera = new THREE.PerspectiveCamera(42, 1, 0.2, 420)
+  const target = new THREE.Vector3(SIZE / 2, 1.15, SIZE / 2)
+  const view = { dist: 80, fit: 80, yaw: 0.62 }
 
-  const hemi = new THREE.HemisphereLight('#ffe6c4', '#3f7d78', 0.72)
+  const hemi = new THREE.HemisphereLight('#fff0d4', '#2f6e78', 0.55)
   scene.add(hemi)
-  const sun = new THREE.DirectionalLight('#ffd7a4', 1.65)
-  sun.position.set(-14, 22, 10)
+  const sun = new THREE.DirectionalLight('#ffd0a0', 1.45)
+  sun.position.set(SIZE / 2 - 18, 16, SIZE / 2 + 8)
+  sun.target.position.set(SIZE / 2, 0, SIZE / 2)
   sun.castShadow = true
-  sun.shadow.mapSize.set(mobile ? 512 : 1024, mobile ? 512 : 1024)
-  sun.shadow.camera.near = 2
-  sun.shadow.camera.far = 70
+  sun.shadow.mapSize.set(mobile ? 1024 : 1536, mobile ? 1024 : 1536)
+  sun.shadow.camera.near = 4
+  sun.shadow.camera.far = 90
   sun.shadow.camera.left = -22
   sun.shadow.camera.right = 22
   sun.shadow.camera.top = 22
   sun.shadow.camera.bottom = -22
-  sun.shadow.bias = -0.0004
+  sun.shadow.bias = -0.00025
   scene.add(sun)
-  scene.add(new THREE.AmbientLight('#f3c9b4', 0.18))
+  scene.add(sun.target)
+  scene.add(new THREE.AmbientLight('#f6e2c8', 0.06))
 
   const terrainGeo = gridGeometry()
   const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 })
   const terrain = new THREE.Mesh(terrainGeo, terrainMat)
   terrain.receiveShadow = true
-  terrain.castShadow = true
+  terrain.castShadow = false
   scene.add(terrain)
 
   const waterGeo = gridGeometry([['aDepth', 1], ['aFoam', 1], ['aFlow', 2]])
@@ -115,8 +117,8 @@ export function createRenderer(canvas) {
     depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
-      uDeep: { value: new THREE.Color('#54869d') },
-      uShallow: { value: new THREE.Color('#8fbfcf') }
+      uDeep: { value: new THREE.Color('#5c94a6') },
+      uShallow: { value: new THREE.Color('#9fd0dc') }
     },
     vertexShader: `
       attribute float aDepth;
@@ -143,18 +145,18 @@ export function createRenderer(canvas) {
       varying vec2 vFlow;
       varying vec3 vPos;
       void main() {
-        float edge = smoothstep(0.0, 0.07, vDepth);
-        if (edge < 0.02) discard;
-        float t = clamp(vDepth / 0.28, 0.0, 1.0);
-        vec3 col = mix(uShallow, uDeep, t);
-        vec2 dir = normalize(vFlow + vec2(0.2, 0.15));
+        float edge = smoothstep(0.0, 0.05, vDepth);
+        if (edge < 0.03) discard;
+        float t = clamp(vDepth / 0.22, 0.0, 1.0);
+        vec3 col = mix(uShallow, uDeep, t * 0.75);
+        vec2 dir = normalize(vFlow + vec2(0.25, 0.12));
         float along = dot(vPos.xz, dir);
-        float streak = smoothstep(0.82, 1.0, sin(along * 6.0 - uTime * 2.4));
-        col += vec3(1.0) * streak * 0.22 * edge;
-        float spark = smoothstep(0.96, 1.0, sin(vPos.x * 9.0 + uTime * 0.7) * sin(vPos.z * 8.0 - uTime));
-        col += vec3(1.0) * spark * 0.55;
-        col = mix(col, vec3(0.96, 0.98, 0.97), clamp(vFoam, 0.0, 1.0) * 0.7);
-        float alpha = mix(0.5, 0.82, t) * edge;
+        float ripple = sin(vPos.x * 1.35 + vPos.z * 0.9 - uTime * 1.15);
+        col += vec3(1.0) * smoothstep(0.72, 1.0, ripple) * 0.1;
+        float streak = smoothstep(0.9, 1.0, sin(along * 2.4 - uTime * 1.5));
+        col += vec3(0.93, 0.98, 1.0) * streak * 0.16 * t;
+        col = mix(col, vec3(0.97, 0.99, 0.98), smoothstep(0.35, 0.9, vFoam) * 0.55);
+        float alpha = mix(0.34, 0.62, t) * edge;
         gl_FragColor = vec4(col, alpha);
       }
     `
@@ -178,16 +180,16 @@ export function createRenderer(canvas) {
   rocks.count = 0
   scene.add(rocks)
 
-  const trunkGeo = new THREE.CylinderGeometry(0.08, 0.12, 0.7, 5)
-  const canopyGeo = new THREE.SphereGeometry(0.78, 14, 10)
-  const bushGeo = new THREE.SphereGeometry(0.36, 10, 8)
+  const trunkGeo = new THREE.CylinderGeometry(0.07, 0.11, 0.85, 6)
+  const canopyGeo = new THREE.SphereGeometry(0.55, 12, 9)
+  const bushGeo = new THREE.SphereGeometry(0.32, 10, 8)
   const reedGeo = new THREE.ConeGeometry(0.05, 0.55, 4)
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 })
-  const canopyMat = new THREE.MeshStandardMaterial({ color: '#8fce58', roughness: 0.78, emissive: '#3a3058', emissiveIntensity: 0.08 })
+  const canopyMat = new THREE.MeshStandardMaterial({ color: '#7ec84a', roughness: 0.72, emissive: '#4a3d6e', emissiveIntensity: 0.12 })
   const bushMat = new THREE.MeshStandardMaterial({ color: '#4e9a3c', roughness: 0.8 })
   const reedMat = new THREE.MeshStandardMaterial({ color: '#2f6b34', roughness: 0.7 })
-  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, 180)
-  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, 180)
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, 80)
+  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, 400)
   const bushes = new THREE.InstancedMesh(bushGeo, bushMat, 180)
   const reeds = new THREE.InstancedMesh(reedGeo, reedMat, 220)
   for (const mesh of [trunks, canopies, bushes, reeds]) {
@@ -196,7 +198,7 @@ export function createRenderer(canvas) {
     mesh.count = 0
     scene.add(mesh)
   }
-  const canopyColors = new Float32Array(180 * 3)
+  const canopyColors = new Float32Array(400 * 3)
   canopies.instanceColor = new THREE.InstancedBufferAttribute(canopyColors, 3)
 
   const houseProto = buildHouse()
@@ -219,8 +221,8 @@ export function createRenderer(canvas) {
   brushGlow.rotation.x = -Math.PI / 2
   scene.add(brushGlow)
 
-  const beamGeo = new THREE.CylinderGeometry(0.08, 0.42, 7.5, 16, 1, true)
-  const beamMat = new THREE.MeshBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+  const beamGeo = new THREE.CylinderGeometry(0.04, 0.22, 3.1, 12, 1, true)
+  const beamMat = new THREE.MeshBasicMaterial({ color: '#ffe7a8', transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
   const beams = new THREE.InstancedMesh(beamGeo, beamMat, 8)
   beams.count = 0
   beams.frustumCulled = false
@@ -238,16 +240,25 @@ export function createRenderer(canvas) {
   const pointer = new THREE.Vector2()
   const dummy = new THREE.Object3D()
   const color = new THREE.Color()
-  let composer = null
-  if (!mobile) {
-    composer = new EffectComposer(renderer)
-    composer.addPass(new RenderPass(scene, camera))
-    const bloom = new UnrealBloomPass(new THREE.Vector2(canvas.clientWidth, canvas.clientHeight), 0.32, 0.55, 0.86)
-    composer.addPass(bloom)
-  }
+  const composer = new EffectComposer(renderer)
+  composer.setPixelRatio(Math.min(mobile ? 1 : 1.5, window.devicePixelRatio || 1))
+  composer.addPass(new RenderPass(scene, camera))
+  const bloom = new UnrealBloomPass(new THREE.Vector2(canvas.clientWidth || 390, canvas.clientHeight || 844), 0.18, 0.42, 0.9)
+  composer.addPass(bloom)
 
   placeRocks()
   placeCamera()
+
+  function fitDist() {
+    const aspect = Math.max(0.35, camera.aspect || 0.5)
+    const vHalf = THREE.MathUtils.degToRad(camera.fov) * 0.5
+    const hHalf = Math.atan(Math.tan(vHalf) * aspect)
+    const pitch = THREE.MathUtils.degToRad(50)
+    const radius = SIZE * 0.58
+    const distW = radius / Math.max(0.08, Math.tan(hHalf))
+    const distH = (radius * Math.sin(pitch)) / Math.max(0.08, Math.tan(vHalf))
+    return Math.max(distW, distH)
+  }
 
   function placeCamera() {
     const pitch = THREE.MathUtils.degToRad(50)
@@ -268,15 +279,16 @@ export function createRenderer(canvas) {
     const w = canvas.clientWidth
     const h = canvas.clientHeight
     if (!w || !h) return
-    if (renderer.domElement.width === Math.round(w * renderer.getPixelRatio()) && renderer.domElement.height === Math.round(h * renderer.getPixelRatio())) {
-      camera.aspect = w / h
-      camera.updateProjectionMatrix()
-      return
-    }
-    renderer.setSize(w, h, false)
+    const sameSize = renderer.domElement.width === Math.round(w * renderer.getPixelRatio()) && renderer.domElement.height === Math.round(h * renderer.getPixelRatio())
+    if (!sameSize) renderer.setSize(w, h, false)
     camera.aspect = w / h
     camera.updateProjectionMatrix()
-    composer?.setSize(w, h)
+    const nextFit = fitDist()
+    if (!view.fitted || view.dist >= view.fit * 0.96) view.dist = nextFit
+    view.fit = nextFit
+    view.fitted = true
+    if (sameSize) return
+    composer.setSize(w, h)
   }
 
   function paintTerrain(world) {
@@ -291,11 +303,14 @@ export function createRenderer(canvas) {
         pos.setXYZ(i, sx * CELL, height, sz * CELL)
         const slope = Math.abs(sampleGrid(world.h, sx + 1, sz) - sampleGrid(world.h, sx - 1, sz))
           + Math.abs(sampleGrid(world.h, sx, sz + 1) - sampleGrid(world.h, sx, sz - 1))
-        color.copy(SAND).lerp(SAND_LIT, smoothstep((height - 0.8) / 1.4))
-        color.offsetHSL(0, 0, (hash2(x, z, 8) - 0.5) * 0.06)
+        color.copy(SAND)
+        color.offsetHSL(0, 0, (hash2(Math.floor(sx), Math.floor(sz), 8) - 0.5) * 0.05 - slope * 0.08)
         const g = sampleGrid(world.green, sx, sz)
-        if (g > 0.04) color.lerp(g > 0.65 ? GRASS_DEEP : GRASS, smoothstep(g))
-        if (slope > 0.22) color.lerp(ROCK, smoothstep((slope - 0.22) / 0.4))
+        if (g > 0.12) {
+          const grass = g > 0.62 ? GRASS_DEEP : GRASS
+          color.lerp(grass, 0.45 + smoothstep((g - 0.12) / 0.5) * 0.5)
+        }
+        if (slope > 0.34) color.lerp(ROCK, smoothstep((slope - 0.34) / 0.45))
         const wear = sampleGrid(world.wear, sx, sz)
         const wet = sampleGrid(world.w, sx, sz)
         if (wear > 0.18 && wet < 0.04) color.lerp(PATH, smoothstep(wear))
@@ -337,7 +352,7 @@ export function createRenderer(canvas) {
 
   function syncRocks(world) {
     let n = 0
-    for (let z = 0; z < N && n < rocks.count; z++) {
+    for (let z = 0; z < N && n < 48; z++) {
       for (let x = 0; x < N && n < 48; x++) {
         if (hash2(x, z, world.seed + 9) < 0.972) continue
         const d = Math.hypot(x - N / 2, z - N / 2) * CELL
@@ -375,27 +390,39 @@ export function createRenderer(canvas) {
         dummy.scale.setScalar(scale * (0.85 + plant.variant * 0.4))
         dummy.updateMatrix()
         bushes.setMatrixAt(bushN++, dummy.matrix)
-      } else if (plant.kind === 'tree' && trees < 180) {
-        dummy.position.set(plant.x, y + 0.35 * scale, plant.z)
-        dummy.rotation.set(0, sway, 0)
-        dummy.scale.set(scale, scale, scale)
+      } else if (plant.kind === 'tree' && trees < 80) {
+        dummy.position.set(plant.x, y + 0.42 * scale, plant.z)
+        dummy.rotation.set(0, plant.variant * 6, sway * 0.15)
+        dummy.scale.set(scale, scale * 1.15, scale)
         dummy.updateMatrix()
         trunks.setMatrixAt(trees, dummy.matrix)
         const autumn = plant.variant
-        if (autumn > 0.82) color.set('#d84b39')
-        else if (autumn > 0.68) color.set('#e7bb41')
-        else color.set(autumn > 0.4 ? '#8fce55' : '#5ea83a')
-        color.lerp(new THREE.Color('#6a5a86'), 0.18)
-        canopies.setColorAt(trees, color)
-        dummy.position.set(plant.x + sway * 0.2, y + 1.15 * scale, plant.z)
-        dummy.scale.setScalar(scale * (0.95 + plant.variant * 0.35))
-        dummy.updateMatrix()
-        canopies.setMatrixAt(trees, dummy.matrix)
+        const base = autumn > 0.84 ? '#d84b39' : autumn > 0.7 ? '#e7bb41' : autumn > 0.45 ? '#9ed85a' : '#63b844'
+        const puffs = [
+          [0, 1.35, 0, 0.92],
+          [0.46, 1.08, 0.12, 0.62],
+          [-0.42, 1.02, -0.08, 0.58],
+          [0.08, 1.72, -0.22, 0.5],
+          [-0.1, 0.92, 0.4, 0.48]
+        ]
+        puffs.forEach((puff, pi) => {
+          const slot = trees * 5 + pi
+          color.set(base)
+          if (pi === 4) color.lerp(new THREE.Color('#5c4d86'), 0.45)
+          else if (pi === 3) color.lerp(new THREE.Color('#f4e38a'), 0.18)
+          else color.lerp(new THREE.Color('#6a568c'), 0.12)
+          canopies.setColorAt(slot, color)
+          dummy.position.set(plant.x + puff[0] * scale + sway, y + puff[1] * scale, plant.z + puff[2] * scale)
+          dummy.rotation.set(0, plant.variant * 4 + pi, 0)
+          dummy.scale.setScalar(scale * puff[3])
+          dummy.updateMatrix()
+          canopies.setMatrixAt(slot, dummy.matrix)
+        })
         trees++
       }
     }
     trunks.count = trees
-    canopies.count = trees
+    canopies.count = trees * 5
     bushes.count = bushN
     reeds.count = reedN
     trunks.instanceMatrix.needsUpdate = true
@@ -491,7 +518,7 @@ export function createRenderer(canvas) {
       ids.add(bridge.id)
       if (bridgeMeshes.has(bridge.id)) continue
       const mesh = buildBridge(bridge.len)
-      mesh.position.set(bridge.x, world.h[worldCell(bridge.x, bridge.z)] + 0.18, bridge.z)
+      mesh.position.set(bridge.x, world.h[worldCell(bridge.x, bridge.z)] + 0.55, bridge.z)
       mesh.rotation.y = bridge.yaw
       scene.add(mesh)
       bridgeMeshes.set(bridge.id, mesh)
@@ -528,7 +555,7 @@ export function createRenderer(canvas) {
     for (const spring of world.springs) {
       if (n >= 8) break
       const y = world.h[spring.iz * N + spring.ix]
-      dummy.position.set(spring.ix * CELL, y + 4.2, spring.iz * CELL)
+      dummy.position.set(spring.ix * CELL, y + 1.7, spring.iz * CELL)
       dummy.rotation.set(0, 0, 0)
       dummy.scale.set(1, 1, 1)
       dummy.updateMatrix()
@@ -579,16 +606,17 @@ export function createRenderer(canvas) {
     const elev = Math.sin(clamp((tod - 0.12) / 0.7, 0, 1) * Math.PI)
     const golden = smoothstep(1 - Math.abs(tod - 0.7) / 0.12)
     const night = isNight(world) ? 1 : 0
-    sun.intensity = 0.08 + elev * 1.6
-    sun.color.set(golden > 0.2 ? '#ffb06a' : '#ffe3b8')
-    sun.position.set(-16, 4 + elev * 24, 12)
-    hemi.intensity = 0.35 + (1 - night) * 0.4
-    hemi.color.set(night ? '#1d2a48' : '#ffe7c8')
-    hemi.groundColor.set(night ? '#243044' : '#3f7d78')
-    const fogColor = night ? new THREE.Color('#243049') : golden > 0.25 ? new THREE.Color('#f3b894') : SKY
+    sun.intensity = 0.12 + elev * 1.35
+    sun.color.set(golden > 0.35 ? '#ffc48a' : '#ffe6c2')
+    sun.position.set(SIZE / 2 - 22, 8 + elev * 14, SIZE / 2 + 10)
+    hemi.intensity = 0.28 + (1 - night) * 0.32
+    hemi.color.set(night ? '#24324e' : '#fff1d6')
+    hemi.groundColor.set(night ? '#1d283c' : '#2a7480')
+    const fogColor = night ? new THREE.Color('#2a3548') : SKY
     scene.background.copy(fogColor)
     scene.fog.color.copy(fogColor)
-    renderer.toneMappingExposure = night ? 0.72 : 1.05 + golden * 0.08
+    scene.fog.density = night ? 0.006 : 0.0032
+    renderer.toneMappingExposure = night ? 0.78 : 1.02
   }
 
   function render(world, time) {
@@ -605,8 +633,7 @@ export function createRenderer(canvas) {
     syncDust(world)
     applyAtmosphere(world)
     placeCamera()
-    if (composer) composer.render()
-    else renderer.render(scene, camera)
+    composer.render()
   }
 
   function pick(clientX, clientY) {
@@ -640,12 +667,16 @@ export function createRenderer(canvas) {
     const scale = view.dist * 0.0016
     target.addScaledVector(right, -dx * scale)
     target.addScaledVector(forward, dy * scale)
-    target.x = clamp(target.x, 2, SIZE - 2)
-    target.z = clamp(target.z, 2, SIZE - 2)
+    const fit = view.fit || 80
+    const slack = Math.max(0, (fit - view.dist) * 0.42)
+    const mid = SIZE / 2
+    target.x = clamp(target.x, mid - slack, mid + slack)
+    target.z = clamp(target.z, mid - slack, mid + slack)
   }
 
   function zoomBy(factor) {
-    view.dist = clamp(view.dist / factor, 8, 46)
+    const fit = view.fit || fitDist()
+    view.dist = clamp(view.dist / factor, 14, fit * 1.02)
   }
 
   return { render, resize, pick, setBrush, panBy, zoomBy, camera }
@@ -660,13 +691,14 @@ function worldCell(x, z) {
 function skirtGeometry(world) {
   const positions = []
   const colors = []
-  const cTop = new THREE.Color('#9a90a4')
-  const cBot = new THREE.Color('#6e647c')
+  const cTop = new THREE.Color('#8d8498')
+  const cBot = new THREE.Color('#6a6178')
   const edge = []
-  for (let x = 0; x < N; x++) edge.push([x, 0])
-  for (let z = 1; z < N; z++) edge.push([N - 1, z])
-  for (let x = N - 2; x >= 0; x--) edge.push([x, N - 1])
-  for (let z = N - 2; z >= 1; z--) edge.push([0, z])
+  const step = 4
+  for (let x = 0; x < N; x += step) edge.push([x, 0])
+  for (let z = 0; z < N; z += step) edge.push([N - 1, z])
+  for (let x = N - 1; x >= 0; x -= step) edge.push([x, N - 1])
+  for (let z = N - 1; z >= 0; z -= step) edge.push([0, z])
   for (let i = 0; i < edge.length; i++) {
     const [x, z] = edge[i]
     const [x2, z2] = edge[(i + 1) % edge.length]
@@ -676,7 +708,7 @@ function skirtGeometry(world) {
     const az = z * CELL
     const bx = x2 * CELL
     const bz = z2 * CELL
-    positions.push(ax, y1, az, bx, y2, bz, ax, y1 - 5.5, az, bx, y2, bz, bx, y2 - 5.5, bz, ax, y1 - 5.5, az)
+    positions.push(ax, y1, az, bx, y2, bz, ax, y1 - 8.5, az, bx, y2, bz, bx, y2 - 8.5, bz, ax, y1 - 8.5, az)
     for (let k = 0; k < 3; k++) colors.push(cTop.r, cTop.g, cTop.b)
     for (let k = 0; k < 3; k++) colors.push(cBot.r, cBot.g, cBot.b)
   }
@@ -703,7 +735,7 @@ function buildHouse() {
   wall.position.y = 0.62
   wall.castShadow = wall.receiveShadow = true
   const roof = roofMesh()
-  roof.position.y = 1.45
+  roof.position.y = 1.18
   roof.castShadow = true
   const chimney = new THREE.Mesh(
     new THREE.BoxGeometry(0.22, 0.48, 0.22),
@@ -738,11 +770,19 @@ function buildHouse() {
 }
 
 function roofMesh() {
-  const roof = new THREE.Mesh(
-    new THREE.ConeGeometry(1.2, 0.85, 4),
-    new THREE.MeshStandardMaterial({ color: '#c4453a', roughness: 0.68 })
-  )
-  roof.rotation.y = Math.PI / 4
+  const hw = 1.05
+  const hd = 0.82
+  const rh = 0.7
+  const positions = new Float32Array([
+    -hw, 0, -hd, -hw, 0, hd, 0, rh, hd, -hw, 0, -hd, 0, rh, hd, 0, rh, -hd,
+    hw, 0, hd, hw, 0, -hd, 0, rh, -hd, hw, 0, hd, 0, rh, -hd, 0, rh, hd,
+    -hw, 0, hd, hw, 0, hd, 0, rh, hd,
+    hw, 0, -hd, -hw, 0, -hd, 0, rh, -hd
+  ])
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geo.computeVertexNormals()
+  const roof = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#8f3d3d', roughness: 0.7, side: THREE.DoubleSide }))
   roof.castShadow = true
   return roof
 }
@@ -773,15 +813,22 @@ function buildSheep() {
 
 function buildBridge(len) {
   const g = new THREE.Group()
-  const wood = new THREE.MeshStandardMaterial({ color: '#a56b3c', roughness: 0.8 })
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, Math.max(1.1, len)), wood)
-  deck.position.y = 0.28
-  deck.castShadow = true
-  const arch = new THREE.Mesh(new THREE.TorusGeometry(Math.max(0.45, len * 0.34), 0.05, 6, 10, Math.PI), wood)
-  arch.rotation.z = Math.PI
-  arch.rotation.y = Math.PI / 2
-  arch.position.y = 0.05
-  g.add(deck, arch)
+  const wood = new THREE.MeshStandardMaterial({ color: '#c4a06a', roughness: 0.72 })
+  const span = Math.max(1.15, Math.min(len, 3.4))
+  const steps = 6
+  for (let i = 0; i < steps; i++) {
+    const t = i / (steps - 1)
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, span / steps + 0.05), wood)
+    plank.position.set(0, 0.28 + Math.sin(t * Math.PI) * 0.28, (t - 0.5) * span)
+    plank.rotation.x = Math.cos(t * Math.PI) * 0.22
+    plank.castShadow = true
+    g.add(plank)
+  }
+  for (const side of [-0.28, 0.28]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.08, span * 0.92), wood)
+    rail.position.set(side, 0.62, 0)
+    g.add(rail)
+  }
   return g
 }
 

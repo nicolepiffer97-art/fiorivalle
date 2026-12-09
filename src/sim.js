@@ -137,9 +137,9 @@ function seedOasis(world) {
     for (let x = 0; x < N; x++) {
       const d = Math.hypot(x - s.ix, z - s.iz) * CELL
       const i = idx(x, z)
-      if (d < 5.2) {
-        world.moisture[i] = clamp(1 - d / 5.4, 0, 1)
-        world.green[i] = clamp(1 - d / 4.6, 0, 1) * 0.95
+      if (d < 7.4) {
+        world.moisture[i] = clamp(1 - d / 7.6, 0, 1)
+        world.green[i] = clamp(1 - d / 6.4, 0, 1)
         world.wetTime[i] = d < 1.3 ? 20 : 0
       }
     }
