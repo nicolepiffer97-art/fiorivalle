@@ -1,50 +1,66 @@
 # Fiorivalle
 
-Una piccola valle arida, da giocare col dito. Scavi un ruscello dalla sorgente: l’acqua segue il solco, si divide e si ferma nei laghetti. Lungo le rive crescono erba, fiori e alberi. Poi arrivano le persone, si fanno una casa dal tetto caldo, un orto e un sentiero.
+Un piccolo diorama 3D da far rinascere con l’acqua. Otto isole, ciascuna con un obiettivo esplicito, conservano il proprio salvataggio nel browser.
 
-Non c’è niente da combattere. Si guarda il mondo che si sveglia.
+## Giocare
 
-## Come giocare
+- **Scava:** trascina dalla sorgente per aprire un canale. Tieni premuto per approfondire. Anche un gesto veloce lascia un solco continuo. L’acqua segue la pendenza, riempie le conche e trabocca dai bordi.
+- Il **cerchio azzurro** indica la conca da riempire nelle isole 1 e 7: deve ricevere acqua collegata alla sorgente iniziale.
+- Il verde e le nuove piante dipendono dalle rive irrigate fuori dall’oasi iniziale. Prima compaiono le canne, poi i cespugli e gli alberi. Il contatore indica le nuove piante richieste dall’obiettivo.
+- **Alza, Leviga, Spiana:** modifica le sponde e prepara spazio asciutto e piano per le famiglie. Le case arrivano da sole vicino al nuovo fiume; non possono occupare la sorgente. Scavare sotto una casa o allagarla la rimuove.
+- **Pioggia** aggiunge acqua; **Sole** la asciuga temporaneamente; **Sorgente** aggiunge una nuova fonte toccando il terreno.
+- Un mulino compare accanto a una corrente abbastanza forte. La ruota si ferma se la corrente si ferma. Sentieri, piccoli ponti, abitanti e pecore accompagnano la crescita della valle.
+- **Prossima isola** si attiva quando l’obiettivo è raggiunto. Non occorre guardare un replay. L’ultima isola mostra “Percorso completato”. È possibile continuare a giocare.
+- **Rivedi** mostra le azioni registrate; toccalo di nuovo per tornare alla valle. **Annulla** recupera lo stato precedente all’ultimo gesto. **Ricomincia isola** rigenera l’isola corrente e può essere annullato subito.
+- Il menu delle isole permette di visitare tutte e otto le mappe e riprendere i rispettivi salvataggi.
 
-Sul telefono, in verticale:
+### Camera
 
-- **Scava** trascinando il dito, partendo dalla sorgente. Il solco deve scendere: l’acqua non risale le colline.
-- Se il ruscello si ferma, allarga una conca: diventa un laghetto.
-- **Riempi** richiude la terra. **Gomma** toglie un oggetto. **Annulla** torna indietro di un gesto.
-- **Oggetti**: alberi, fiori, ponte, mulino, pozzo, barca, galline, pecore, lanterna, panchina, arnia. Si posano toccando la valle.
-- Il **ponte** unisce le rive quando il fiume taglia la valle da cima a fondo. Il **mulino**, se la corrente lo tocca, attira più famiglie. Il **pozzo** fa crescere un’oasi anche lontano dall’acqua.
-- Tocca una persona o una casa per sapere come si chiama e cosa sta facendo.
-- Un dito scava. Due dita: pizzica per ingrandire, trascina per spostare, ruota per girare intorno all’isola. Sul computer la rotella ingrandisce, il tasto destro o il centrale ruotano, Maiusc+trascina sposta.
-- I **traguardi** sono leggeri: il ruscello, il verde, i vicini, le quattro stagioni.
-- Il tempo passa da solo: alba, giorno, tramonto, notte, poi primavera, estate, autunno, inverno.
-- I **suoni** sono generati nel browser, spenti all’inizio. Si accendono dal pulsante in alto.
-- La valle si **salva da sola** in questo browser. **Nuova valle** ne genera un’altra e dimentica la precedente.
+Telefono: un dito usa lo strumento; due dita spostano, ruotano e ingrandiscono la vista. Quando resta un dito dopo un gesto con due dita, non comincia a scavare. Computer: rotella per lo zoom, trascinamento destro/centrale per ruotare, Maiusc + trascinamento per spostare. **Centra vista** ripristina l’inquadratura. I tasti 1–7 scelgono gli strumenti; Ctrl/Cmd+Z annulla.
 
-## Avvio
+### Le otto isole
 
-```bash
-npm install
+| Isola | Obiettivo | Condizione |
+| --- | --- | --- |
+| 1 · La prima sorgente | Riempi il laghetto | Collega la sorgente al cerchio azzurro |
+| 2 · Le rive fiorite | 20 nuove piante | Irriga nuove rive; non conta la vegetazione iniziale |
+| 3 · Il villaggio | 5 famiglie | Spazio piano, asciutto, vicino al nuovo fiume |
+| 4 · Il mulino | Fai comparire il mulino | Corrente con una riva asciutta libera |
+| 5 · La cascata | Acqua dal bordo | Apri un canale fino al bordo della tavola |
+| 6 · Il bosco | 8 nuovi alberi | Rive umide per circa 48 secondi, con spazio libero |
+| 7 · La valle innevata | Riempi la conca | Collega la sorgente al prato cerchiato |
+| 8 · La valle verde | 18% di nuova erba | Ramifica l’irrigazione fuori dall’oasi |
+
+## Avvio e verifiche
+
+Richiede Node 22 o successivo.
+
+```sh
+npm ci
 npm run dev
-```
-
-Poi apri l’indirizzo che stampa Vite. Sul computer puoi usare la modalità dispositivo del browser (circa 390×844, verticale).
-
-```bash
 npm test
 npm run build
-npm run preview
 ```
+
+La simulazione usa passi fissi a 30 Hz: acqua e crescita non dipendono dalla frequenza dei fotogrammi. La suite Node verifica tutte le isole con più semi, crescita causale, continuità dello scavo, contenimento dell’acqua, salvataggi e occupazione delle case.
+
+Per le verifiche nel browser (il comando avvia un server locale isolato sulla porta 5180):
+
+```sh
+npx playwright install chromium
+npm run test:browser
+```
+
+I dettagli della revisione e le limitazioni sono in [docs/RIPARAZIONE-2026-12-09.md](docs/RIPARAZIONE-2026-12-09.md).
+
+## Salvataggi
+
+Il salvataggio è locale al browser e non si sincronizza tra dispositivi. Le versioni 2 e 3 restano leggibili. La prima scrittura conserva una copia del precedente salvataggio in `fiorivalle-save-before-repair`; la versione corrente usa ancora `fiorivalle-save-v2` e archivia le isole in `fiorivalle-islands-v1`. Non vengono cancellati i progressi al cambio di isola. Se lo spazio del browser non è disponibile, appare un avviso.
+
+Il terreno di una vecchia partita viene conservato. Per vedere il nuovo rilievo iniziale di un’isola già visitata, usare **Ricomincia isola**; **Annulla** permette di tornare subito allo stato precedente.
 
 ## GitHub Pages
 
-La base è relativa (`./`), quindi la build funziona anche in un sottopercorso. Per un percorso assoluto:
+Le modifiche su `main` attivano il workflow di test, build e pubblicazione. Base relativa predefinita; per Pages il workflow imposta `VITE_BASE=/fiorivalle/`. Il sito è statico. Dopo il primo caricamento completo il service worker rende disponibili i file anche offline; rimuove solo le cache di Fiorivalle.
 
-```bash
-VITE_BASE=/nome-repo/ npm run build
-```
-
-Pubblica il contenuto di `dist/`. Il sito è statico: niente server, niente chiavi, funziona offline dopo il primo caricamento (è una PWA, si può aggiungere alla schermata Home).
-
-## Cosa c’è dentro
-
-Vite, un canvas e JavaScript. La valle, l’acqua, le piante e il villaggio stanno in `src/sim.js` e si possono provare senza browser (`npm test`). Il disegno sta in `src/render.js`. Il salvataggio sta in `localStorage`.
+Codice e modelli procedurali originali, realizzati con Three.js. Le reference di Where Water Goes sono usate per il confronto e non sono distribuite nella repository.

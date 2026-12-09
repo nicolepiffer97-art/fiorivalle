@@ -1,19 +1,82 @@
-import { hash2, mulberry32 } from './rng.js'
+import { hash2, mulberry32, valueNoise } from './rng.js'
 
 export const N = 64
 export const CELL = 0.5
 export const SIZE = (N - 1) * CELL
 export const DAY = 140
+export const FIXED_DT = 1 / 30
 
 export const LEVELS = [
-  { id: 'oasi', biome: 'oasis', flora: 'grove', goal: "Porta l'acqua fino al laghetto", kind: 'pond', grow: { reed: 5, bush: 20, tree: 60, green: 3.4 } },
-  { id: 'piante', biome: 'oasis', flora: 'few', goal: 'Fai crescere 20 piante', kind: 'plants', count: 20, grow: { reed: 5, bush: 18, tree: 55, green: 3.1 } },
-  { id: 'deserto', biome: 'desert', flora: 'none', goal: 'Ospita 5 famiglie', kind: 'houses', count: 5, settleIn: 8, settleEvery: 12, grow: { reed: 10, bush: 30, tree: 85, green: 2.1 } },
-  { id: 'autunno', biome: 'autumn', flora: 'autumn', goal: 'Costruisci un mulino', kind: 'mill', grow: { reed: 12, bush: 34, tree: 95, green: 1.7 } },
-  { id: 'palude', biome: 'marsh', flora: 'reeds', goal: 'Fai cadere una cascata dal bordo', kind: 'falls', grow: { reed: 8, bush: 26, tree: 90, green: 2.3 } },
-  { id: 'bosco', biome: 'oasis', flora: 'few', goal: 'Fai crescere 8 alberi', kind: 'trees', count: 8, grow: { reed: 8, bush: 22, tree: 48, green: 2.4 } },
-  { id: 'neve', biome: 'snow', flora: 'pines', goal: "Porta l'acqua al prato innevato", kind: 'pond', grow: { reed: 14, bush: 40, tree: 110, green: 1.6 } },
-  { id: 'verde', biome: 'desert', flora: 'none', goal: 'Fai rinverdire la valle', kind: 'grass', count: 0.18, grow: { reed: 9, bush: 28, tree: 80, green: 2.5 } }
+  {
+    id: 'oasi',
+    biome: 'oasis',
+    flora: 'grove',
+    goal: "Porta l'acqua fino al laghetto",
+    kind: 'pond',
+    grow: { reed: 5, bush: 20, tree: 60, green: 3.4 }
+  },
+  {
+    id: 'piante',
+    biome: 'oasis',
+    flora: 'few',
+    goal: 'Fai crescere 20 piante',
+    kind: 'plants',
+    count: 20,
+    grow: { reed: 5, bush: 18, tree: 55, green: 3.1 }
+  },
+  {
+    id: 'deserto',
+    biome: 'desert',
+    flora: 'none',
+    goal: 'Ospita 5 famiglie',
+    kind: 'houses',
+    count: 5,
+    settleIn: 8,
+    settleEvery: 12,
+    grow: { reed: 10, bush: 30, tree: 85, green: 2.1 }
+  },
+  {
+    id: 'autunno',
+    biome: 'autumn',
+    flora: 'autumn',
+    goal: 'Costruisci un mulino',
+    kind: 'mill',
+    grow: { reed: 12, bush: 34, tree: 95, green: 1.7 }
+  },
+  {
+    id: 'palude',
+    biome: 'marsh',
+    flora: 'reeds',
+    goal: 'Fai cadere una cascata dal bordo',
+    kind: 'falls',
+    grow: { reed: 8, bush: 26, tree: 90, green: 2.3 }
+  },
+  {
+    id: 'bosco',
+    biome: 'oasis',
+    flora: 'few',
+    goal: 'Fai crescere 8 alberi',
+    kind: 'trees',
+    count: 8,
+    grow: { reed: 8, bush: 22, tree: 48, green: 2.4 }
+  },
+  {
+    id: 'neve',
+    biome: 'snow',
+    flora: 'pines',
+    goal: "Porta l'acqua al prato innevato",
+    kind: 'pond',
+    grow: { reed: 14, bush: 40, tree: 110, green: 1.6 }
+  },
+  {
+    id: 'verde',
+    biome: 'desert',
+    flora: 'none',
+    goal: 'Fai rinverdire la valle',
+    kind: 'grass',
+    count: 0.18,
+    grow: { reed: 9, bush: 28, tree: 80, green: 2.5 }
+  }
 ]
 
 export function levelDef(index = 0) {
@@ -21,7 +84,12 @@ export function levelDef(index = 0) {
   return LEVELS[i]
 }
 
-const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const DIRS = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1]
+]
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
@@ -51,7 +119,10 @@ export function inb(x, z) {
   return x >= 0 && z >= 0 && x < N && z < N
 }
 export function worldToCell(x, z) {
-  return { ix: clamp(Math.round(x / CELL), 0, N - 1), iz: clamp(Math.round(z / CELL), 0, N - 1) }
+  return {
+    ix: clamp(Math.round(x / CELL), 0, N - 1),
+    iz: clamp(Math.round(z / CELL), 0, N - 1)
+  }
 }
 export function cellWorld(ix, iz) {
   return { x: ix * CELL, z: iz * CELL }
@@ -79,15 +150,13 @@ export function createWorld(seed = 1, levelIndex = 0) {
       if (biome === 'oasis') {
         const mound = 1.05 + 0.62 * smooth(1 - d / 15.5)
         const bowl = d < 3.1 ? Math.pow(1 - d / 3.1, 2) * 0.62 : 0
-        const nse = (hash2(x, z, seed) - 0.5) * 0.07 + (hash2(x >> 1, z >> 1, seed + 4) - 0.5) * 0.1
+        const nse = (valueNoise(x * 0.13, z * 0.13, seed) - 0.5) * 0.09
         height = mound - bowl + nse
-        if (hash2(x, z, seed + 9) > 0.965 && d > 4 && d < 14) height += 0.35
       } else if (biome === 'desert') {
         const mound = 0.78 + 0.22 * smooth(1 - d / 18)
         const bowl = d < 2.4 ? Math.pow(1 - d / 2.4, 2) * 0.42 : 0
-        const nse = (hash2(x, z, seed) - 0.5) * 0.04
+        const nse = (valueNoise(x * 0.13, z * 0.13, seed) - 0.5) * 0.04
         height = mound - bowl + nse
-        if (hash2(x, z, seed + 9) > 0.93 && d > 3.5 && d < 14) height += 0.28
       } else if (biome === 'autumn') {
         const mound = 0.95 + 0.7 * smooth(1 - d / 16)
         const hills = Math.sin(x * 0.33 + seed) * Math.cos(z * 0.27) * 0.28
@@ -96,15 +165,20 @@ export function createWorld(seed = 1, levelIndex = 0) {
       } else if (biome === 'marsh') {
         const mound = 0.62 + 0.16 * smooth(1 - d / 14)
         const bowl = d < 3.4 ? Math.pow(1 - d / 3.4, 2) * 0.28 : 0
-        const pool = hash2(x >> 2, z >> 2, seed + 6) > 0.72 && d > 4 && d < 11 ? 0.22 : 0
+        const pool =
+          hash2(x >> 2, z >> 2, seed + 6) > 0.72 && d > 4 && d < 11 ? 0.22 : 0
         height = mound - bowl - pool
       } else {
         const mound = 1.15 + 0.55 * smooth(1 - d / 13.5)
         const bowl = d < 2.6 ? Math.pow(1 - d / 2.6, 2) * 0.48 : 0
-        const nse = (hash2(x, z, seed) - 0.5) * 0.05
+        const nse = (valueNoise(x * 0.13, z * 0.13, seed) - 0.5) * 0.05
         height = mound - bowl + nse
       }
-      h[idx(x, z)] = clamp(height, 0.28, 5.5)
+      // Broad, smooth hills leave room for readable channels and flat village banks.
+      const hill =
+        Math.exp(-((x - 16) ** 2 + (z - 17) ** 2) / 42) * 2.8 +
+        Math.exp(-((x - 46) ** 2 + (z - 15) ** 2) / 50) * 2.2
+      h[idx(x, z)] = clamp(height + hill, 0.28, 5.5)
     }
   }
   let surface = Infinity
@@ -165,6 +239,9 @@ export function createWorld(seed = 1, levelIndex = 0) {
     flowz: new Float32Array(n),
     outflow: new Float32Array(n),
     parched: new Float32Array(n),
+    irrigated: new Float32Array(n),
+    waterDistance: new Float32Array(n).fill(99),
+    irrigationDistance: new Float32Array(n).fill(99),
     _buf: new Float32Array(n),
     springs: [{ ix: sx, iz: sz, level: surface }],
     plants: [],
@@ -180,17 +257,28 @@ export function createWorld(seed = 1, levelIndex = 0) {
     sprouts: [],
     target: null,
     nextId: 1,
-    time: 0.64 * DAY,
+    time: 0.54 * DAY,
     simTime: 0,
     settleIn: level.settleIn ?? 18,
     rng: mulberry32(seed ^ 0x9e3779b9),
     history: [],
     replaying: false,
+    hasEdited: false,
+    completed: false,
     stats: { people: 0, houses: 0, trees: 0, channel: 0 },
     _moistTick: 0
   }
-  if (level.kind === 'pond') carveTarget(world, level.biome === 'snow' ? -20 : 22, level.biome === 'snow' ? 8 : 2)
+  if (level.kind === 'pond')
+    carveTarget(
+      world,
+      level.biome === 'snow' ? -20 : 22,
+      level.biome === 'snow' ? 8 : 2
+    )
+  // The target basin belongs to the initial terrain, including after reload/replay.
+  world.h0.set(world.h)
+  world.w0.set(world.w)
   seedOasis(world)
+  updateWaterFields(world)
   refresh(world)
   return world
 }
@@ -208,8 +296,9 @@ function carveTarget(world, ox, oz) {
       const d = Math.hypot(x - tx, z - tz) * CELL
       if (d > 3.5) continue
       const i = idx(x, z)
-      const bowl = Math.pow(1 - d / 3.5, 2) * 0.62
-      world.h[i] = Math.max(0.28, world.h[i] - bowl)
+      const floor = s.level - 0.5
+      const basin = floor + smooth(d / 3.5) * 0.65
+      world.h[i] = Math.max(0.28, Math.min(world.h[i], basin))
       world.w[i] = 0
     }
   }
@@ -217,44 +306,78 @@ function carveTarget(world, ox, oz) {
 
 function floraOf(world) {
   const level = levelDef(world.levelIndex || 0)
-  if (level.flora === 'few') return [
-    ['tree', 1.6, 0.3], ['tree', -1.4, 1.1],
-    ['bush', 0.8, 1.2], ['reed', 0.4, -0.5]
-  ]
+  if (level.flora === 'few')
+    return [
+      ['tree', 1.6, 0.3],
+      ['tree', -1.4, 1.1],
+      ['bush', 0.8, 1.2],
+      ['reed', 0.4, -0.5]
+    ]
   if (level.flora === 'none') return [['reed', 0.45, 0.2]]
-  if (level.flora === 'reeds') return [
-    ['reed', 0.7, 0.2], ['reed', -0.6, 0.5], ['reed', 0.2, -0.8], ['reed', -0.3, -0.4],
-    ['reed', 1.3, 0.9], ['bush', -1.4, 1.2], ['bush', 1.6, -1.1]
-  ]
-  if (level.flora === 'autumn') return [
-    ['tree', 2.4, 0.5], ['tree', -2.1, 1.4], ['tree', 0.4, -2.5], ['tree', -2.8, -0.6],
-    ['bush', 1.3, 1.6], ['bush', -0.8, 2.1]
-  ]
-  if (level.flora === 'pines') return [
-    ['tree', 2.1, -0.4], ['tree', -1.8, 1.3], ['bush', 0.6, 1.4]
-  ]
+  if (level.flora === 'reeds')
+    return [
+      ['reed', 0.7, 0.2],
+      ['reed', -0.6, 0.5],
+      ['reed', 0.2, -0.8],
+      ['reed', -0.3, -0.4],
+      ['reed', 1.3, 0.9],
+      ['bush', -1.4, 1.2],
+      ['bush', 1.6, -1.1]
+    ]
+  if (level.flora === 'autumn')
+    return [
+      ['tree', 2.4, 0.5],
+      ['tree', -2.1, 1.4],
+      ['tree', 0.4, -2.5],
+      ['tree', -2.8, -0.6],
+      ['bush', 1.3, 1.6],
+      ['bush', -0.8, 2.1]
+    ]
+  if (level.flora === 'pines')
+    return [
+      ['tree', 2.1, -0.4],
+      ['tree', -1.8, 1.3],
+      ['bush', 0.6, 1.4]
+    ]
   return [
-    ['tree', 3.4, 0.8], ['tree', -2.8, 2.4], ['tree', 0.5, -3.3], ['tree', -3.5, -1.5], ['tree', 3.2, -2.2],
-    ['bush', 1.2, 1.5], ['bush', -0.6, 2.2], ['bush', 2.4, 1.1], ['bush', -2.1, 0.4],
-    ['reed', 0.8, 0.2], ['reed', -0.5, 0.7], ['reed', 0.3, -0.9], ['reed', -0.9, -0.4]
+    ['tree', 3.4, 0.8],
+    ['tree', -2.8, 2.4],
+    ['tree', 0.5, -3.3],
+    ['tree', -3.5, -1.5],
+    ['tree', 3.2, -2.2],
+    ['bush', 1.2, 1.5],
+    ['bush', -0.6, 2.2],
+    ['bush', 2.4, 1.1],
+    ['bush', -2.1, 0.4],
+    ['reed', 0.8, 0.2],
+    ['reed', -0.5, 0.7],
+    ['reed', 0.3, -0.9],
+    ['reed', -0.9, -0.4]
   ]
 }
 
 function seedOasis(world) {
   const s = world.springs[0]
   const biome = world.biome || 'oasis'
-  const reach = biome === 'desert' || biome === 'snow' ? 3.2 : biome === 'marsh' ? 8.2 : 7.4
-  const greenR = biome === 'desert' ? 2.2 : biome === 'snow' ? 2.6 : reach - 0.8
+  const reach = 3.2
+  const greenR = 3
   for (let z = 0; z < N; z++) {
     for (let x = 0; x < N; x++) {
       const d = Math.hypot(x - s.ix, z - s.iz) * CELL
       const i = idx(x, z)
       if (d < reach) {
-        world.moisture[i] = Math.max(world.moisture[i], clamp(1 - d / (reach + 0.2), 0, 1))
-        world.green[i] = Math.max(world.green[i], clamp(1 - d / greenR, 0, 1) * (biome === 'snow' ? 0.35 : 1))
+        world.moisture[i] = Math.max(
+          world.moisture[i],
+          clamp(1 - d / (reach + 0.2), 0, 1)
+        )
+        world.green[i] = Math.max(
+          world.green[i],
+          clamp(1 - d / greenR, 0, 1) * (biome === 'snow' ? 0.35 : 1)
+        )
         world.wetTime[i] = d < 1.3 ? 8 : world.wetTime[i]
       }
-      if (biome === 'marsh' && world.w[i] > 0.04) world.moisture[i] = Math.max(world.moisture[i], 0.8)
+      if (biome === 'marsh' && world.w[i] > 0.04)
+        world.moisture[i] = Math.max(world.moisture[i], 0.8)
     }
   }
   if (world.target) {
@@ -263,7 +386,11 @@ function seedOasis(world) {
       for (let x = t.ix - 3; x <= t.ix + 3; x++) {
         if (!inb(x, z)) continue
         const d = Math.hypot(x - t.ix, z - t.iz) * CELL
-        if (d < 2.4) world.green[idx(x, z)] = Math.max(world.green[idx(x, z)], biome === 'snow' ? 0.42 : 0.15)
+        if (d < 2.4)
+          world.green[idx(x, z)] = Math.max(
+            world.green[idx(x, z)],
+            biome === 'snow' ? 0.42 : 0.15
+          )
       }
     }
   }
@@ -338,7 +465,9 @@ function waterSubstep(world) {
         dst[i] += vol
         continue
       }
-      const send = vol * 0.62
+      // Limit transfer by the surface difference, not just available volume:
+      // small differences must settle rather than oscillate between cells.
+      const send = Math.min(vol * 0.65, sum * 0.22)
       dst[i] += vol - send
       for (let k = 0; k < ns.length; k += 4) {
         const portion = send * (ns[k + 1] / sum)
@@ -385,15 +514,47 @@ function diffuseMoisture(world) {
 }
 
 function distToWater(world, ix, iz) {
-  let best = 99
-  const r = 10
-  for (let z = iz - r; z <= iz + r; z++) {
-    for (let x = ix - r; x <= ix + r; x++) {
-      if (!inb(x, z)) continue
-      if (world.w[idx(x, z)] > 0.03) best = Math.min(best, Math.hypot(x - ix, z - iz) * CELL)
-    }
+  return world.waterDistance[idx(ix, iz)]
+}
+
+// Chamfer distance fields cover the whole island, including player-made streams
+// beyond the old 40-cell sampling square. No random lottery controls growth.
+export function updateWaterFields(world) {
+  const spring = world.springs[0]
+  for (let i = 0; i < world.w.length; i++) {
+    const wet = world.w[i] > 0.03
+    const x = i % N,
+      z = (i / N) | 0
+    const newWater =
+      world.hasEdited &&
+      wet &&
+      world.w0[i] < 0.03 &&
+      Math.hypot(x - spring.ix, z - spring.iz) * CELL > 3.4
+    world.waterDistance[i] = wet ? 0 : 99
+    world.irrigationDistance[i] = newWater ? 0 : 99
   }
-  return best
+  for (const field of [world.waterDistance, world.irrigationDistance]) {
+    for (let z = 0; z < N; z++)
+      for (let x = 0; x < N; x++) {
+        const i = idx(x, z)
+        if (x) field[i] = Math.min(field[i], field[i - 1] + CELL)
+        if (z) field[i] = Math.min(field[i], field[i - N] + CELL)
+        if (x && z)
+          field[i] = Math.min(field[i], field[i - N - 1] + CELL * Math.SQRT2)
+        if (x < N - 1 && z)
+          field[i] = Math.min(field[i], field[i - N + 1] + CELL * Math.SQRT2)
+      }
+    for (let z = N - 1; z >= 0; z--)
+      for (let x = N - 1; x >= 0; x--) {
+        const i = idx(x, z)
+        if (x < N - 1) field[i] = Math.min(field[i], field[i + 1] + CELL)
+        if (z < N - 1) field[i] = Math.min(field[i], field[i + N] + CELL)
+        if (x < N - 1 && z < N - 1)
+          field[i] = Math.min(field[i], field[i + N + 1] + CELL * Math.SQRT2)
+        if (x && z < N - 1)
+          field[i] = Math.min(field[i], field[i + N - 1] + CELL * Math.SQRT2)
+      }
+  }
 }
 
 function growTimes(world) {
@@ -402,72 +563,73 @@ function growTimes(world) {
 
 function grow(world, dt) {
   const pace = growTimes(world)
-  const sprouts = []
   for (let i = 0; i < world.moisture.length; i++) {
     const target = smooth(world.moisture[i] * 1.15)
-    world.green[i] = lerp(world.green[i], target, 1 - Math.exp(-dt * pace.green))
-    if (world.moisture[i] > 0.28 && world.w[i] < 0.05) world.wetTime[i] += dt
+    world.green[i] = lerp(
+      world.green[i],
+      target,
+      1 - Math.exp(-dt * pace.green)
+    )
+    const irrigated = world.irrigationDistance[i] < 3.6
+    world.irrigated[i] = irrigated ? 1 : 0
+    if (irrigated && world.moisture[i] > 0.28 && world.w[i] < 0.05)
+      world.wetTime[i] += dt
+    else world.wetTime[i] = Math.max(0, world.wetTime[i] - dt * 2)
   }
   world._growAcc = (world._growAcc || 0) + dt
-  if (world._growAcc < 0.35) {
-    world.sprouts = world.sprouts || []
-    return
-  }
-  world._growAcc = 0
-  const occupied = new Uint8Array(N * N)
-  for (const p of world.plants) occupied[idx(p.ix, p.iz)] = 1
-  let budget = world.plants.length > 110 ? 0 : 14
-  const s = world.springs[0]
-  for (let n = 0; n < 260 && (budget > 0 || sprouts.length < 18); n++) {
-    const x = clamp(Math.round(s.ix + (world.rng() - 0.5) * 40), 1, N - 2)
-    const z = clamp(Math.round(s.iz + (world.rng() - 0.5) * 40), 1, N - 2)
-    const i = idx(x, z)
-    if (occupied[i] || world.w[i] > 0.04) continue
-    const dist = distToWater(world, x, z)
-    const wet = world.wetTime[i]
-    let kind = null
-    let need = 0
-    if (dist < 1.7 && world.green[i] > 0.28) {
-      kind = 'reed'
-      need = pace.reed
-    } else if (dist < 4.4 && world.green[i] > 0.38 && hash2(x, z, 11) > 0.42) {
-      kind = 'bush'
-      need = pace.bush
-    } else if (dist > 1.6 && dist < 8.5 && world.green[i] > 0.48 && hash2(x, z, 17) > 0.7) {
-      kind = 'tree'
-      need = pace.tree
-    }
-    if (!kind) continue
-    if (wet < need) {
-      if (wet > need * 0.82 && sprouts.length < 8) {
-        sprouts.push({ x: x * CELL, z: z * CELL, kind, k: clamp(wet / need, 0, 1) })
+  if (world._growAcc < 0.5) return
+  world._growAcc -= 0.5
+  const sprouts = []
+  let budget = 5
+  // Stable sites and species, moisture and age decide what appears and when.
+  for (let z = 2; z < N - 2; z += 2)
+    for (let x = 2; x < N - 2; x += 2) {
+      const i = idx(x, z)
+      if (!world.irrigated[i] || world.w[i] > 0.04 || world.green[i] < 0.3)
+        continue
+      if (
+        world.houses.some(
+          (h) => h.alive && Math.hypot(h.x - x * CELL, h.z - z * CELL) < 1.5
+        )
+      )
+        continue
+      if (world.plants.some((p) => p.ix === x && p.iz === z)) continue
+      const dist = distToWater(world, x, z)
+      const variety = hash2(x, z, world.seed + 17)
+      const kind =
+        dist < 0.8 ? 'reed' : variety > 0.53 && dist > 1.2 ? 'tree' : 'bush'
+      const cap = kind === 'reed' ? 70 : kind === 'bush' ? 75 : 75
+      if (world.plants.filter((p) => p.kind === kind).length >= cap) continue
+      const need = pace[kind]
+      const wet = world.wetTime[i]
+      if (wet < need) {
+        if (wet > need * 0.35 && sprouts.length < 24)
+          sprouts.push({ x: x * CELL, z: z * CELL, kind, k: wet / need })
+        continue
       }
-      continue
+      if (!budget || world.plants.length >= 220) continue
+      const spacing = kind === 'tree' ? 3.2 : kind === 'bush' ? 1.8 : 1.3
+      if (
+        world.plants.some(
+          (p) => p.kind === kind && Math.hypot(p.ix - x, p.iz - z) < spacing
+        )
+      )
+        continue
+      let variant = hash2(x, z, world.seed + 3)
+      if (world.biome === 'autumn') variant = 0.72 + variant * 0.28
+      if (world.biome === 'snow') variant = 0.12 + variant * 0.2
+      world.plants.push({
+        id: world.nextId++,
+        kind,
+        ix: x,
+        iz: z,
+        x: x * CELL,
+        z: z * CELL,
+        born: world.simTime,
+        variant
+      })
+      budget--
     }
-    if (budget <= 0) continue
-    if (kind === 'tree') {
-      let near = false
-      for (const p of world.plants) {
-        if (p.kind === 'tree' && Math.hypot(p.ix - x, p.iz - z) < 3.2) near = true
-      }
-      if (near) continue
-    }
-    let variant = hash2(x, z, world.seed + 3)
-    if (world.biome === 'autumn') variant = 0.72 + variant * 0.28
-    if (world.biome === 'snow') variant = 0.12 + variant * 0.2
-    world.plants.push({
-      id: world.nextId++,
-      kind,
-      ix: x,
-      iz: z,
-      x: x * CELL,
-      z: z * CELL,
-      born: world.simTime,
-      variant
-    })
-    occupied[i] = 1
-    budget--
-  }
   world.sprouts = sprouts
 }
 
@@ -487,13 +649,17 @@ function flatDry(world, ix, iz) {
   }
   if (max - min > 0.16) return false
   for (const p of world.plants) {
-    if (p.kind === 'tree' && Math.hypot(p.ix - ix, p.iz - iz) < 6.4) return false
+    if (p.kind === 'tree' && Math.hypot(p.ix - ix, p.iz - iz) < 3.5)
+      return false
   }
   const dist = distToWater(world, ix, iz)
-  if (dist < 2 || dist > 8) return false
+  if (dist < 1.5 || dist > 4.5 || world.irrigationDistance[idx(ix, iz)] > 4.5)
+    return false
+  for (const spring of world.springs)
+    if (Math.hypot(ix - spring.ix, iz - spring.iz) * CELL < 4) return false
   for (const house of world.houses) {
     if (!house.alive) continue
-    if (Math.hypot(house.x - ix * CELL, house.z - iz * CELL) < 4.8) return false
+    if (Math.hypot(house.x - ix * CELL, house.z - iz * CELL) < 3.8) return false
   }
   return true
 }
@@ -535,7 +701,8 @@ function houseYaw(world, x, z) {
     ang += angDiff(toward, ang) * 0.28
   }
   ang = snap15(ang)
-  if (neighbor && Math.abs(angDiff(ang, neighbor.yaw)) < (25 * Math.PI) / 180) ang = neighbor.yaw
+  if (neighbor && Math.abs(angDiff(ang, neighbor.yaw)) < (25 * Math.PI) / 180)
+    ang = neighbor.yaw
   return ang
 }
 
@@ -554,11 +721,15 @@ function sampleNine(world, x, z) {
 function trySettle(world) {
   const s = world.springs[0]
   for (let n = 0; n < 420; n++) {
-    const ix = clamp(Math.round(s.ix + (world.rng() - 0.5) * 40), 3, N - 4)
-    const iz = clamp(Math.round(s.iz + (world.rng() - 0.5) * 40), 3, N - 4)
+    const ix = 3 + Math.floor(world.rng() * (N - 6))
+    const iz = 3 + Math.floor(world.rng() * (N - 6))
     if (!flatDry(world, ix, iz)) continue
     const x = ix * CELL
     const z = iz * CELL
+    // Low shrubs give way to a family's footprint; trees are rejected by flatDry.
+    world.plants = world.plants.filter(
+      (p) => Math.hypot(p.x - x, p.z - z) >= 1.5
+    )
     const house = {
       id: world.nextId++,
       x,
@@ -570,7 +741,16 @@ function trySettle(world) {
       style: world.rng()
     }
     world.houses.push(house)
-    const names = ['Nina', 'Marco', 'Giulia', 'Leo', 'Chiara', 'Pietro', 'Adele', 'Elio']
+    const names = [
+      'Nina',
+      'Marco',
+      'Giulia',
+      'Leo',
+      'Chiara',
+      'Pietro',
+      'Adele',
+      'Elio'
+    ]
     const count = 2
     for (let k = 0; k < count; k++) {
       world.villagers.push({
@@ -596,7 +776,8 @@ function wearPath(world, house) {
   for (const other of world.houses) {
     if (other.id !== house.id && other.alive) targets.push(other)
   }
-  for (const target of targets) stampLine(world, house.x, house.z, target.x, target.z)
+  for (const target of targets)
+    stampLine(world, house.x, house.z, target.x, target.z)
 }
 
 function stampLine(world, x0, z0, x1, z1) {
@@ -618,8 +799,22 @@ function stampLine(world, x0, z0, x1, z1) {
         if (span < 3.8 && span > 0.45) {
           const yaw = Math.atan2(x - crossed.x, z - crossed.z)
           const id = `${crossed.ix},${crossed.iz}`
-          if (!world.bridges.some((b) => b.id === id)) {
-            world.bridges.push({ id, x: (x + crossed.x) / 2, z: (z + crossed.z) / 2, yaw, len: span })
+          if (
+            !world.bridges.some(
+              (b) =>
+                Math.hypot(
+                  b.x - (x + crossed.x) / 2,
+                  b.z - (z + crossed.z) / 2
+                ) < 2.5
+            )
+          ) {
+            world.bridges.push({
+              id,
+              x: (x + crossed.x) / 2,
+              z: (z + crossed.z) / 2,
+              yaw,
+              len: span
+            })
           }
         }
         crossed = null
@@ -633,7 +828,10 @@ function checkHouses(world) {
     if (!house.alive) continue
     let broken = false
     for (const sample of house.samples) {
-      if (Math.abs(heightAt(world, sample.x, sample.z) - sample.h0) > 0.15) broken = true
+      if (Math.abs(heightAt(world, sample.x, sample.z) - sample.h0) > 0.15)
+        broken = true
+      const { ix, iz } = worldToCell(sample.x, sample.z)
+      if (world.w[idx(ix, iz)] > 0.1) broken = true
     }
     if (!broken) continue
     house.alive = false
@@ -684,7 +882,8 @@ function updatePeople(world, dt) {
 
 function updateSheep(world, dt) {
   let grass = 0
-  for (let i = 0; i < world.green.length; i += 3) if (world.green[i] > 0.55) grass++
+  for (let i = 0; i < world.green.length; i += 3)
+    if (world.green[i] > 0.55) grass++
   if (world.sheep.length < 4 && grass > 70 && world.rng() < dt * 0.15) {
     const s = world.springs[0]
     world.sheep.push({
@@ -718,7 +917,7 @@ function updateSheep(world, dt) {
 }
 
 function scanBridges(world) {
-  if (world.bridges.length > 8) return
+  if (world.bridges.length >= 8) return
   for (let z = 1; z < N - 1; z++) {
     for (let x = 1; x < N - 1; x++) {
       if (world.wear[idx(x, z)] < 0.3) continue
@@ -731,9 +930,19 @@ function scanBridges(world) {
           nz += dz
           span++
         }
-        if (span < 1 || span > 7 || !inb(nx, nz) || world.w[idx(nx, nz)] > 0.04) continue
+        if (span < 1 || span > 7 || !inb(nx, nz) || world.w[idx(nx, nz)] > 0.04)
+          continue
         const id = `${x},${z}:${dx},${dz}`
-        if (world.bridges.some((b) => b.id === id)) continue
+        if (
+          world.bridges.some(
+            (b) =>
+              Math.hypot(
+                b.x - ((x + nx) / 2) * CELL,
+                b.z - ((z + nz) / 2) * CELL
+              ) < 2.5
+          )
+        )
+          continue
         world.bridges.push({
           id,
           x: ((x + nx) / 2) * CELL,
@@ -741,7 +950,7 @@ function scanBridges(world) {
           yaw: Math.atan2(dx, dz),
           len: Math.max(CELL * 1.4, Math.hypot(nx - x, nz - z) * CELL)
         })
-        if (world.bridges.length > 8) return
+        if (world.bridges.length >= 8) return
       }
     }
   }
@@ -749,26 +958,53 @@ function scanBridges(world) {
 
 function updateMill(world) {
   if (world.mill) {
-    world.mill.spin += world.mill.speed
+    const mill = world.mill
+    const { ix, iz } = worldToCell(mill.x, mill.z)
+    if (
+      mill.floor != null &&
+      Math.abs(world.h[idx(ix, iz)] - mill.floor) > 0.2
+    ) {
+      world.mill = null
+      return
+    }
+    const i = idx(mill.flowIX ?? ix, mill.flowIZ ?? iz)
+    mill.speed =
+      world.w[i] > 0.02 ? Math.hypot(world.flowx[i], world.flowz[i]) : 0
+    mill.spin += mill.speed * 0.8
     return
   }
-  let best = null
-  let bestF = 0.18
-  for (let z = 1; z < N - 1; z++) {
-    for (let x = 1; x < N - 1; x++) {
+  let best = null,
+    bestF = 0.055
+  for (let z = 3; z < N - 3; z++)
+    for (let x = 3; x < N - 3; x++) {
       const i = idx(x, z)
-      if (world.w[i] < 0.05) continue
+      if (world.w[i] < 0.05 || !world.irrigated[i]) continue
       const speed = Math.hypot(world.flowx[i], world.flowz[i])
       if (speed < bestF) continue
       for (const [dx, dz] of DIRS) {
-        const j = idx(x + dx, z + dz)
-        if (world.w[j] < 0.03 && world.h[j] < 4) {
-          bestF = speed
-          best = { x: (x + dx * 0.35) * CELL, z: (z + dz * 0.35) * CELL, yaw: Math.atan2(world.flowx[i], world.flowz[i]), speed }
+        const bx = x + dx * 2,
+          bz = z + dz * 2
+        let dry = true
+        for (let oz = -1; oz <= 1; oz++)
+          for (let ox = -1; ox <= 1; ox++)
+            if (world.w[idx(bx + ox, bz + oz)] > 0.03) dry = false
+        if (!dry || world.h[idx(bx, bz)] > 4) continue
+        const wx = bx * CELL,
+          wz = bz * CELL
+        if (world.houses.some((h) => Math.hypot(h.x - wx, h.z - wz) < 2.5))
+          continue
+        bestF = speed
+        best = {
+          x: wx,
+          z: wz,
+          yaw: Math.atan2(dz, -dx),
+          speed,
+          flowIX: x,
+          flowIZ: z,
+          floor: world.h[idx(bx, bz)]
         }
       }
     }
-  }
   if (best) world.mill = { ...best, spin: 0, born: world.simTime }
 }
 
@@ -777,17 +1013,30 @@ function updateFalls(world) {
   for (let z = 0; z < N; z++) {
     for (let x = 0; x < N; x++) {
       const i = idx(x, z)
-      if (world.w[i] < 0.03 || world.outflow[i] < 0.02) continue
       const edge = x === 0 || z === 0 || x === N - 1 || z === N - 1
+      if (
+        world.w[i] < (edge ? 0.003 : 0.03) ||
+        world.outflow[i] < (edge ? 0.002 : 0.02)
+      )
+        continue
       let drop = 0
       if (!edge) {
         for (const [dx, dz] of DIRS) {
           const j = idx(x + dx, z + dz)
-          drop = Math.max(drop, world.h[i] + world.w[i] - (world.h[j] + world.w[j]))
+          drop = Math.max(
+            drop,
+            world.h[i] + world.w[i] - (world.h[j] + world.w[j])
+          )
         }
       }
       if (edge || drop > 0.45) {
-        falls.push({ x: x * CELL, z: z * CELL, y: world.h[i], edge, power: world.outflow[i] })
+        falls.push({
+          x: x * CELL,
+          z: z * CELL,
+          y: world.h[i],
+          edge,
+          power: world.outflow[i]
+        })
         if (falls.length > 28) {
           world.falls = falls
           return
@@ -810,12 +1059,21 @@ function refresh(world) {
 }
 
 export function step(world, dt) {
-  dt = Math.max(0, Math.min(0.12, dt))
-  const subs = dt > 0.05 ? 4 : 3
+  if (!Number.isFinite(dt) || dt <= 0) return
+  world._accumulator = (world._accumulator || 0) + Math.min(dt, 2)
+  while (world._accumulator + 1e-9 >= FIXED_DT) {
+    tick(world, FIXED_DT)
+    world._accumulator -= FIXED_DT
+  }
+}
+
+function tick(world, dt) {
+  const subs = 3
   for (let s = 0; s < subs; s++) waterSubstep(world)
   world._moistTick += dt
   if (world._moistTick > 0.18) {
-    world._moistTick = 0
+    world._moistTick -= 0.18
+    updateWaterFields(world)
     diffuseMoisture(world)
   }
   grow(world, dt)
@@ -841,7 +1099,8 @@ export function step(world, dt) {
   }
   if (world.parched) {
     for (let i = 0; i < world.parched.length; i++) {
-      if (world.parched[i] > 0) world.parched[i] = Math.max(0, world.parched[i] - dt)
+      if (world.parched[i] > 0)
+        world.parched[i] = Math.max(0, world.parched[i] - dt)
     }
   }
   for (const list of [world.steam, world.drops]) {
@@ -854,6 +1113,7 @@ export function step(world, dt) {
   world.time += dt
   world.simTime += dt
   refresh(world)
+  if (!world.completed && goalProgress(world) >= 1) world.completed = true
 }
 
 export function applyBrush(world, x, z, tool, radius, strength, dt) {
@@ -884,25 +1144,39 @@ export function applyBrush(world, x, z, tool, radius, strength, dt) {
           acc += world.h[idx(xx + dx, zz + dz)]
           n++
         }
-        if (n) world.h[i] = lerp(world.h[i], acc / n, clamp(power * 2.2, 0, 0.65))
+        if (n)
+          world.h[i] = lerp(world.h[i], acc / n, clamp(power * 2.2, 0, 0.65))
         changed = true
       } else if (tool === 'plateau') {
         world.h[i] = lerp(world.h[i], centerH, clamp(power * 2.4, 0, 0.7))
         changed = true
       } else if (tool === 'rain') {
-        world.w[i] = Math.min(1.15, world.w[i] + (0.055 + 0.04 * strength) * fall)
-        world.moisture[i] = Math.min(1, world.moisture[i] + 0.55 * fall)
-        if (fall > 0.45 && world.drops && world.drops.length < 70 && hash2(xx, zz, (world.simTime * 10) | 0) > 0.4) {
+        world.w[i] = Math.min(
+          1.15,
+          world.w[i] + (1.1 + 0.8 * strength) * fall * dt
+        )
+        world.moisture[i] = Math.min(1, world.moisture[i] + 11 * fall * dt)
+        if (
+          fall > 0.45 &&
+          world.drops &&
+          world.drops.length < 70 &&
+          hash2(xx, zz, (world.simTime * 10) | 0) > 0.4
+        ) {
           world.drops.push({ x: xx * CELL, z: zz * CELL, life: 0.55 })
         }
         changed = true
       } else if (tool === 'sun') {
         const before = world.w[i]
-        const gone = Math.min(before, before * (0.48 + 0.28 * strength) * fall + 0.02 * strength * fall)
+        const gone = Math.min(
+          before,
+          before * (1 - Math.exp(-(12 + 7 * strength) * fall * dt)) +
+            0.4 * strength * fall * dt
+        )
         world.w[i] = before - gone
         world.moisture[i] *= 1 - 0.62 * fall
         world.wetTime[i] *= 1 - 0.45 * fall
-        if (world.parched) world.parched[i] = Math.max(world.parched[i], 1.5 * fall)
+        if (world.parched)
+          world.parched[i] = Math.max(world.parched[i], 1.5 * fall)
         if (gone > 0.006 && world.steam && world.steam.length < 90) {
           world.steam.push({
             x: xx * CELL + (hash2(xx, zz, 2) - 0.5) * 0.3,
@@ -914,6 +1188,7 @@ export function applyBrush(world, x, z, tool, radius, strength, dt) {
       }
     }
   }
+  if (changed) world.hasEdited = true
   if (changed && !world.replaying) {
     world.history.push({ t: world.simTime, tool, x, z, radius, strength, dt })
     if (world.history.length > 4000) world.history.shift()
@@ -941,10 +1216,21 @@ export function placeSpring(world, x, z) {
     }
   }
   world.springs.push({ ix, iz, level })
+  world.hasEdited = true
   if (world.drops && world.drops.length < 80) {
-    for (let k = 0; k < 8; k++) world.drops.push({ x: x + (k - 3.5) * 0.15, z: z, life: 0.7 })
+    for (let k = 0; k < 8; k++)
+      world.drops.push({ x: x + (k - 3.5) * 0.15, z: z, life: 0.7 })
   }
-  if (!world.replaying) world.history.push({ t: world.simTime, tool: 'spring', x, z, radius: 0, strength: 0, dt: 0 })
+  if (!world.replaying)
+    world.history.push({
+      t: world.simTime,
+      tool: 'spring',
+      x,
+      z,
+      radius: 0,
+      strength: 0,
+      dt: 0
+    })
   return true
 }
 
@@ -975,11 +1261,37 @@ export function restore(world, snap) {
   seedOasis(world)
 }
 
+export function connectedWater(world) {
+  const seen = new Uint8Array(N * N)
+  const spring = world.springs[0]
+  const start = idx(spring.ix, spring.iz)
+  if (world.w[start] < 0.015) return seen
+  const queue = [start]
+  seen[start] = 1
+  for (let k = 0; k < queue.length; k++) {
+    const i = queue[k],
+      x = i % N,
+      z = (i / N) | 0
+    for (const [dx, dz] of DIRS) {
+      if (!inb(x + dx, z + dz)) continue
+      const j = idx(x + dx, z + dz)
+      if (!seen[j] && world.w[j] >= 0.015) {
+        seen[j] = 1
+        queue.push(j)
+      }
+    }
+  }
+  return seen
+}
+
 export function goalProgress(world) {
+  if (world.completed) return 1
+  if (!world.hasEdited) return 0
   const level = levelDef(world.levelIndex || 0)
   if (level.kind === 'pond') {
     const t = world.target
     if (!t) return 0
+    const connected = connectedWater(world)
     let wet = 0
     let total = 0
     for (let z = t.iz - 4; z <= t.iz + 4; z++) {
@@ -987,29 +1299,37 @@ export function goalProgress(world) {
         if (!inb(x, z)) continue
         if (Math.hypot(x - t.ix, z - t.iz) * CELL > t.r) continue
         total++
-        if (world.w[idx(x, z)] > 0.04) wet++
+        if (connected[idx(x, z)] && world.w[idx(x, z)] > 0.04) wet++
       }
     }
     const arrive = wet / Math.max(1, total * 0.28)
     let near = 99
     for (let i = 0; i < world.w.length; i += 2) {
-      if (world.w[i] < 0.04) continue
+      if (world.w[i] < 0.04 || !connected[i]) continue
       const x = i % N
       const z = (i / N) | 0
       near = Math.min(near, Math.hypot(x - t.ix, z - t.iz) * CELL)
     }
     const approach = clamp(1 - near / (t.approach || 12), 0, 1) * 0.4
-    return clamp(Math.max(arrive, approach), 0, 1)
+    return world.hasEdited ? clamp(Math.max(arrive, approach), 0, 1) : 0
   }
   if (level.kind === 'plants') {
-    return clamp(world.plants.length / (level.count || 20), 0, 1)
+    return clamp(
+      world.plants.filter((p) => p.born >= 0).length / (level.count || 20),
+      0,
+      1
+    )
   }
   if (level.kind === 'houses') {
-    return clamp(world.houses.filter((h) => h.alive !== false).length / (level.count || 5), 0, 1)
+    return clamp(
+      world.houses.filter((h) => h.alive !== false).length / (level.count || 5),
+      0,
+      1
+    )
   }
   if (level.kind === 'trees') {
     let trees = 0
-    for (const p of world.plants) if (p.kind === 'tree') trees++
+    for (const p of world.plants) if (p.kind === 'tree' && p.born >= 0) trees++
     return clamp(trees / (level.count || 8), 0, 1)
   }
   if (level.kind === 'mill') {
@@ -1022,7 +1342,7 @@ export function goalProgress(world) {
     return clamp(best / 0.2, 0, 0.82)
   }
   if (level.kind === 'falls') {
-    if (world.falls.some((f) => f.edge)) return 1
+    if (world.hasEdited && world.falls.some((f) => f.edge)) return 1
     let best = 0
     const mid = (N - 1) / 2
     for (let i = 0; i < world.w.length; i += 2) {
@@ -1031,13 +1351,14 @@ export function goalProgress(world) {
       const z = (i / N) | 0
       const edge = Math.min(x, z, N - 1 - x, N - 1 - z)
       const fromMid = Math.hypot(x - mid, z - mid)
-      best = Math.max(best, fromMid / mid * (1 - edge / 8))
+      best = Math.max(best, (fromMid / mid) * (1 - edge / 8))
     }
     return clamp(best, 0, 0.9)
   }
   if (level.kind === 'grass') {
     let green = 0
-    for (let i = 0; i < world.green.length; i++) if (world.green[i] > 0.45) green++
+    for (let i = 0; i < world.green.length; i++)
+      if (world.green[i] > 0.45 && world.irrigated[i]) green++
     return clamp(green / world.green.length / (level.count || 0.18), 0, 1)
   }
   return progressOf(world)
@@ -1045,7 +1366,8 @@ export function goalProgress(world) {
 
 export function progressOf(world) {
   let green = 0
-  for (let i = 0; i < world.green.length; i += 2) if (world.green[i] > 0.45) green++
+  for (let i = 0; i < world.green.length; i += 2)
+    if (world.green[i] > 0.45) green++
   const g = green / (world.green.length / 2)
   const houses = world.houses.length / 8
   const trees = world.stats.trees / 18

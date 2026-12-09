@@ -20,7 +20,7 @@ self.addEventListener('install', (event) => {
 })
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))).then(() => self.clients.claim())
+    caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith('fiorivalle-') && key !== CACHE).map((key) => caches.delete(key)))).then(() => self.clients.claim())
   )
 })
 self.addEventListener('fetch', (event) => {
@@ -33,6 +33,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
+          if (!res.ok) return res
           const copy = res.clone()
           caches.open(CACHE).then((cache) => cache.put(INDEX, copy))
           return res
@@ -43,6 +44,7 @@ self.addEventListener('fetch', (event) => {
   }
   event.respondWith(
     caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+      if (!res.ok) return res
       const copy = res.clone()
       caches.open(CACHE).then((cache) => cache.put(req, copy))
       return res
@@ -57,7 +59,14 @@ function pwa() {
     name: 'fiorivalle-pwa',
     apply: 'build',
     generateBundle(_options, bundle) {
-      const assets = ['', 'index.html', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png'].map((file) => assetUrl(base, file))
+      const assets = [
+        '',
+        'index.html',
+        'manifest.webmanifest',
+        'favicon.svg',
+        'icon-192.png',
+        'icon-512.png'
+      ].map((file) => assetUrl(base, file))
       for (const file of Object.keys(bundle)) {
         if (file === 'sw.js' || file.endsWith('.map')) continue
         assets.push(assetUrl(base, file))
