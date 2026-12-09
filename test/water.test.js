@@ -1,149 +1,84 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  COLS,
-  ROWS,
-  createValley,
-  digCell,
-  idx,
-  paintSegment,
-  placeObject,
-  step,
-  undo
-} from '../src/sim.js'
+import { CELL, N, applyBrush, createWorld, placeSpring, step } from '../src/sim.js'
 
-function ascii(game) {
-  let out = ''
-  for (let y = 0; y < ROWS; y++) {
-    let row = ''
-    for (let x = 0; x < COLS; x++) {
-      const i = idx(x, y)
-      const wet = game.water[i] > 0.03
-      const carved = game.original[i] - game.elev[i] > 0.05
-      if (x === game.spring.x && y === game.spring.y) row += wet ? 'S' : 's'
-      else if (wet && carved) row += '~'
-      else if (wet) row += 'o'
-      else if (carved) row += ','
-      else if (game.elev[i] > 0.9) row += '^'
-      else row += '.'
-    }
-    out += row + '\n'
-  }
-  return out
-}
-
-function wetNear(game, x, y, r = 1.6) {
-  let best = 0
-  for (let yy = Math.floor(y - r); yy <= Math.ceil(y + r); yy++) {
-    for (let xx = Math.floor(x - r); xx <= Math.ceil(x + r); xx++) {
-      if (xx < 0 || yy < 0 || xx >= COLS || yy >= ROWS) continue
-      best = Math.max(best, game.water[idx(xx, yy)])
-    }
-  }
-  return best
-}
-
-test('la sorgente resta nel suo bacino', () => {
-  const game = createValley(7)
-  for (let i = 0; i < 40; i++) step(game, 0.05)
-  assert.ok(game.water[game.spring.i] > 0.08, 'la sorgente è asciutta')
+function wetFar(world, spring, minCells) {
   let far = 0
-  for (let i = 0; i < game.water.length; i++) {
-    const x = i % COLS
-    const y = Math.floor(i / COLS)
-    if (Math.hypot(x - game.spring.x, y - game.spring.y) > 4.4 && game.water[i] > 0.02) far++
-  }
-  assert.equal(far, 0, `l'acqua è uscita dal bacino\n${ascii(game)}`)
-})
-
-test('il ruscello segue il canale e non allaga le rive', () => {
-  const game = createValley(11)
-  const sx = game.spring.x + 0.5
-  const sy = game.spring.y + 0.5
-  paintSegment(game, sx, sy, sx, ROWS - 1.2, 'dig')
-  for (let i = 0; i < 80; i++) step(game, 0.05)
-  const end = wetNear(game, game.spring.x, ROWS - 3, 2.2)
-  assert.ok(end > 0.03, `l'acqua non arriva in fondo\n${ascii(game)}`)
-
-  let leaks = 0
-  for (let y = game.spring.y + 3; y < ROWS - 2; y++) {
-    for (const x of [game.spring.x - 3, game.spring.x + 3]) {
-      const i = idx(x, y)
-      const carved = game.original[i] - game.elev[i] > 0.05
-      if (!carved && game.water[i] > 0.03) leaks++
+  for (let z = 0; z < N; z++) {
+    for (let x = 0; x < N; x++) {
+      if (Math.hypot(x - spring.ix, z - spring.iz) > minCells && world.w[z * N + x] > 0.025) far++
     }
   }
-  assert.ok(leaks < 2, `troppe perdite sulle rive (${leaks})\n${ascii(game)}`)
-  assert.ok(game.stats.channel >= 6, `canale bagnato troppo corto (${game.stats.channel})`)
+  return far
+}
+
+test('la sorgente resta nel suo laghetto', () => {
+  const world = createWorld(4)
+  const spring = world.springs[0]
+  for (let i = 0; i < 40; i++) step(world, 0.05)
+  assert.ok(world.w[spring.iz * N + spring.ix] > 0.05)
+  assert.equal(wetFar(world, spring, 9), 0)
 })
 
-test('l’acqua si divide in due bracci a valle', () => {
-  const game = createValley(21)
-  const sx = game.spring.x
-  const sy = game.spring.y
-  paintSegment(game, sx + 0.5, sy + 0.5, sx + 0.5, sy + 6.5, 'dig')
-  paintSegment(game, sx + 0.5, sy + 6.5, sx - 2.5, sy + 20.5, 'dig')
-  paintSegment(game, sx + 0.5, sy + 6.5, sx + 2.5, sy + 20.5, 'dig')
-  for (let i = 0; i < 90; i++) step(game, 0.05)
-  const left = wetNear(game, sx - 2, sy + 19, 1.6)
-  const right = wetNear(game, sx + 2, sy + 19, 1.6)
-  assert.ok(left > 0.025 && right > 0.025, `sinistra ${left.toFixed(3)} destra ${right.toFixed(3)}\n${ascii(game)}`)
+test('l’acqua segue un canale scavato in discesa', () => {
+  const world = createWorld(4)
+  const spring = world.springs[0]
+  for (let k = 0; k < 22; k++) {
+    for (let n = 0; n < 8; n++) applyBrush(world, spring.ix * CELL, (spring.iz + 3 + k) * CELL, 'dig', 1.35, 1.3, 0.08)
+  }
+  for (let i = 0; i < 80; i++) step(world, 0.05)
+  let wet = 0
+  for (let k = 4; k < 20; k++) if (world.w[(spring.iz + k) * N + spring.ix] > 0.02) wet++
+  assert.ok(wet >= 8, `bagnate ${wet}`)
+  assert.ok(world.falls.length > 0)
 })
 
-test('una conca scavata trattiene un laghetto', () => {
-  const game = createValley(4)
-  const sx = game.spring.x
-  const sy = game.spring.y
-  const py = Math.min(ROWS - 4, sy + 14)
-  paintSegment(game, sx + 0.5, sy + 0.5, sx + 0.5, py + 0.5, 'dig')
-  for (let y = py - 1; y <= py + 1; y++) {
-    for (let x = sx - 1; x <= sx + 1; x++) {
-      digCell(game, x, y, 1)
-      digCell(game, x, y, 1)
-      digCell(game, x, y, 1)
+test('un secondo braccio riceve acqua', () => {
+  const world = createWorld(6)
+  const spring = world.springs[0]
+  for (let k = 0; k < 12; k++) {
+    for (let n = 0; n < 6; n++) applyBrush(world, spring.ix * CELL, (spring.iz + 3 + k) * CELL, 'dig', 1.3, 1.2, 0.08)
+  }
+  for (let k = 0; k < 8; k++) {
+    for (let n = 0; n < 6; n++) {
+      applyBrush(world, (spring.ix - 1 - k) * CELL, (spring.iz + 8 + k) * CELL, 'dig', 1.25, 1.3, 0.08)
     }
   }
-  for (let i = 0; i < 60; i++) step(game, 0.05)
-  let pond = 0
-  let pondN = 0
-  for (let y = py - 1; y <= py + 1; y++) {
-    for (let x = sx - 1; x <= sx + 1; x++) {
-      pond += game.water[idx(x, y)]
-      pondN++
-    }
+  for (let i = 0; i < 70; i++) step(world, 0.05)
+  let branch = 0
+  for (let k = 2; k < 8; k++) {
+    const x = spring.ix - 1 - k
+    const z = spring.iz + 8 + k
+    if (world.w[z * N + x] > 0.02) branch++
   }
-  assert.ok(pond / pondN > 0.05, `laghetto poco profondo (${(pond / pondN).toFixed(3)})\n${ascii(game)}`)
+  assert.ok(branch >= 3, `braccio ${branch}`)
 })
 
-test('annulla ripristina la terra e il ponte si posa solo sull’acqua', () => {
-  const game = createValley(3)
-  const before = game.elev[idx(game.spring.x, game.spring.y + 6)]
-  paintSegment(game, game.spring.x + 0.5, game.spring.y + 0.5, game.spring.x + 0.5, game.spring.y + 12.5, 'dig')
-  assert.notEqual(game.elev[idx(game.spring.x, game.spring.y + 6)], before)
-  assert.equal(undo(game), true)
-  assert.equal(game.elev[idx(game.spring.x, game.spring.y + 6)], before)
-
-  const dry = placeObject(game, 'bridge', 4, 10)
-  assert.equal(dry.ok, false)
-  paintSegment(game, game.spring.x + 0.5, game.spring.y + 0.5, game.spring.x + 0.5, ROWS - 1.2, 'dig')
-  for (let i = 0; i < 50; i++) step(game, 0.05)
-  const placed = placeObject(game, 'bridge', game.spring.x, game.spring.y + 10)
-  assert.equal(placed.ok, true, placed.reason || 'ponte rifiutato')
-  assert.ok(placed.obj.spans.length >= 1)
+test('una conca trattiene l’acqua', () => {
+  const world = createWorld(2)
+  const spring = world.springs[0]
+  const x = (spring.ix + 8) * CELL
+  const z = spring.iz * CELL
+  for (let n = 0; n < 12; n++) applyBrush(world, x, z, 'dig', 1.6, 1.4, 0.1)
+  placeSpring(world, x, z)
+  for (let i = 0; i < 30; i++) step(world, 0.05)
+  const { ix, iz } = { ix: Math.round(x / CELL), iz: Math.round(z / CELL) }
+  assert.ok(world.w[iz * N + ix] > 0.08)
 })
 
-test('la stessa semenza ricostruisce la stessa valle', () => {
-  const a = createValley(99)
-  const b = createValley(99)
-  assert.deepEqual(Array.from(a.elev), Array.from(b.elev))
-  assert.deepEqual([a.spring.x, a.spring.y], [b.spring.x, b.spring.y])
-})
-
-test('un passo di simulazione resta leggero', () => {
-  const game = createValley(5)
-  paintSegment(game, game.spring.x + 0.5, game.spring.y + 0.5, game.spring.x + 0.5, ROWS - 1.2, 'dig')
-  const t0 = Date.now()
-  for (let i = 0; i < 60; i++) step(game, 1 / 30)
-  const ms = Date.now() - t0
-  assert.ok(ms < 800, `troppo lento: ${ms}ms`)
+test('le case guardano l’acqua e crollano se scavi sotto', () => {
+  const world = createWorld(8)
+  const spring = world.springs[0]
+  for (let k = 0; k < 16; k++) {
+    for (let n = 0; n < 5; n++) applyBrush(world, spring.ix * CELL, (spring.iz + 4 + k) * CELL, 'dig', 1.3, 1.1, 0.08)
+  }
+  for (let i = 0; i < 220; i++) step(world, 0.1)
+  assert.ok(world.houses.length >= 1, 'nessuna casa')
+  const house = world.houses[0]
+  const snapped = Math.abs((house.yaw * 180 / Math.PI) % 15)
+  assert.ok(snapped < 0.01 || Math.abs(snapped - 15) < 0.01)
+  const before = world.houses.length
+  for (let n = 0; n < 14; n++) applyBrush(world, house.x, house.z, 'dig', 1.8, 1.6, 0.1)
+  assert.ok(world.houses.length < before, 'la casa non è crollata')
+  assert.ok(world.dust.length > 0)
 })

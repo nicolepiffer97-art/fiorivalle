@@ -1,1024 +1,809 @@
-import { COLS, ROWS } from './data.js'
-import { phaseOf, seasonIndex, timeOfDay } from './sim.js'
+import * as THREE from 'three'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { CELL, N, SIZE, isNight, timeOfDay } from './sim.js'
 import { hash2 } from './rng.js'
 
-const SAND_A = [214, 184, 128]
-const SAND_B = [186, 146, 92]
-const SOIL = [122, 84, 52]
-const ROCK = [132, 124, 112]
-const GRASS = [108, 158, 68]
-const GRASS_DEEP = [62, 112, 52]
-const GRASS_AUTUMN = [168, 140, 64]
-const GRASS_WINTER = [154, 158, 132]
-const PATH = [198, 168, 116]
+const SAND = new THREE.Color('#dcb274')
+const SAND_LIT = new THREE.Color('#f2ce78')
+const GRASS = new THREE.Color('#6fae3f')
+const GRASS_DEEP = new THREE.Color('#2c6f2c')
+const ROCK = new THREE.Color('#867c8b')
+const PATH = new THREE.Color('#b98b4a')
+const SKY = new THREE.Color('#f4d7cc')
 
-function mix(a, b, t) {
-  const k = Math.max(0, Math.min(1, t))
-  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
-}
-function shade(c, k) {
-  return [c[0] * k, c[1] * k, c[2] * k]
-}
-function css(c, a = 1) {
-  const r = c[0] | 0
-  const g = c[1] | 0
-  const b = c[2] | 0
-  return a < 1 ? `rgba(${r},${g},${b},${a})` : `rgb(${r},${g},${b})`
-}
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v))
 }
-function smooth(t) {
+function smoothstep(t) {
   const x = clamp(t, 0, 1)
   return x * x * (3 - 2 * x)
 }
+function popScale(age) {
+  const t = clamp(age / 0.55, 0, 1)
+  if (t < 0.62) return (t / 0.62) * 1.22
+  return 1.22 + (1 - 1.22) * ((t - 0.62) / 0.38)
+}
 
-export function createView(canvas) {
-  const ctx = canvas.getContext('2d', { alpha: false })
-  const view = {
-    cell: 16,
-    originX: 0,
-    originY: 0,
-    zoom: 1,
-    panX: 0,
-    panY: 0,
-    cssW: 300,
-    cssH: 400,
-    dpr: 1,
-    reduce: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  }
-  const particles = []
-  let last = performance.now()
+const SUB = 2
+const VN = (N - 1) * SUB + 1
 
-  function resize(cssW, cssH) {
-    view.cssW = cssW
-    view.cssH = cssH
-    view.dpr = Math.min(2, window.devicePixelRatio || 1)
-    canvas.width = Math.max(1, Math.round(cssW * view.dpr))
-    canvas.height = Math.max(1, Math.round(cssH * view.dpr))
-    layout()
+function gridGeometry(extra = []) {
+  const positions = new Float32Array(VN * VN * 3)
+  const colors = new Float32Array(VN * VN * 3)
+  const indices = []
+  for (let z = 0; z < VN - 1; z++) {
+    for (let x = 0; x < VN - 1; x++) {
+      const a = z * VN + x
+      const b = a + 1
+      const c = a + VN
+      const d = c + 1
+      indices.push(a, c, b, b, c, d)
+    }
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  for (const [name, size] of extra) geo.setAttribute(name, new THREE.BufferAttribute(new Float32Array(VN * VN * size), size))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  return geo
+}
+
+function sampleGrid(arr, x, z) {
+  const fx = clamp(x, 0, N - 1)
+  const fz = clamp(z, 0, N - 1)
+  const x0 = Math.floor(fx)
+  const z0 = Math.floor(fz)
+  const x1 = Math.min(N - 1, x0 + 1)
+  const z1 = Math.min(N - 1, z0 + 1)
+  const tx = fx - x0
+  const tz = fz - z0
+  const a = arr[z0 * N + x0]
+  const b = arr[z0 * N + x1]
+  const c = arr[z1 * N + x0]
+  const d = arr[z1 * N + x1]
+  return a * (1 - tx) * (1 - tz) + b * tx * (1 - tz) + c * (1 - tx) * tz + d * tx * tz
+}
+
+export function createRenderer(canvas) {
+  const mobile = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 820
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, alpha: false, powerPreference: 'high-performance' })
+  renderer.setPixelRatio(Math.min(mobile ? 1.35 : 1.75, window.devicePixelRatio || 1))
+  renderer.setSize(canvas.clientWidth, canvas.clientHeight, false)
+  renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.08
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+
+  const scene = new THREE.Scene()
+  scene.background = SKY.clone()
+  scene.fog = new THREE.FogExp2('#f4d7cc', 0.028)
+
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 180)
+  const target = new THREE.Vector3(SIZE / 2, 1.3, SIZE / 2)
+  const view = { dist: mobile ? 20 : 24, yaw: 0.72 }
+
+  const hemi = new THREE.HemisphereLight('#ffe6c4', '#3f7d78', 0.72)
+  scene.add(hemi)
+  const sun = new THREE.DirectionalLight('#ffd7a4', 1.65)
+  sun.position.set(-14, 22, 10)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(mobile ? 512 : 1024, mobile ? 512 : 1024)
+  sun.shadow.camera.near = 2
+  sun.shadow.camera.far = 70
+  sun.shadow.camera.left = -22
+  sun.shadow.camera.right = 22
+  sun.shadow.camera.top = 22
+  sun.shadow.camera.bottom = -22
+  sun.shadow.bias = -0.0004
+  scene.add(sun)
+  scene.add(new THREE.AmbientLight('#f3c9b4', 0.18))
+
+  const terrainGeo = gridGeometry()
+  const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 })
+  const terrain = new THREE.Mesh(terrainGeo, terrainMat)
+  terrain.receiveShadow = true
+  terrain.castShadow = true
+  scene.add(terrain)
+
+  const waterGeo = gridGeometry([['aDepth', 1], ['aFoam', 1], ['aFlow', 2]])
+  const waterMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uTime: { value: 0 },
+      uDeep: { value: new THREE.Color('#54869d') },
+      uShallow: { value: new THREE.Color('#8fbfcf') }
+    },
+    vertexShader: `
+      attribute float aDepth;
+      attribute float aFoam;
+      attribute vec2 aFlow;
+      varying float vDepth;
+      varying float vFoam;
+      varying vec2 vFlow;
+      varying vec3 vPos;
+      void main() {
+        vDepth = aDepth;
+        vFoam = aFoam;
+        vFlow = aFlow;
+        vPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uDeep;
+      uniform vec3 uShallow;
+      varying float vDepth;
+      varying float vFoam;
+      varying vec2 vFlow;
+      varying vec3 vPos;
+      void main() {
+        float edge = smoothstep(0.0, 0.07, vDepth);
+        if (edge < 0.02) discard;
+        float t = clamp(vDepth / 0.28, 0.0, 1.0);
+        vec3 col = mix(uShallow, uDeep, t);
+        vec2 dir = normalize(vFlow + vec2(0.2, 0.15));
+        float along = dot(vPos.xz, dir);
+        float streak = smoothstep(0.82, 1.0, sin(along * 6.0 - uTime * 2.4));
+        col += vec3(1.0) * streak * 0.22 * edge;
+        float spark = smoothstep(0.96, 1.0, sin(vPos.x * 9.0 + uTime * 0.7) * sin(vPos.z * 8.0 - uTime));
+        col += vec3(1.0) * spark * 0.55;
+        col = mix(col, vec3(0.96, 0.98, 0.97), clamp(vFoam, 0.0, 1.0) * 0.7);
+        float alpha = mix(0.5, 0.82, t) * edge;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  })
+  const water = new THREE.Mesh(waterGeo, waterMat)
+  water.renderOrder = 2
+  water.receiveShadow = true
+  waterMat.polygonOffset = true
+  waterMat.polygonOffsetFactor = -4
+  waterMat.polygonOffsetUnits = -4
+  scene.add(water)
+
+  const skirt = buildSkirt()
+  scene.add(skirt)
+
+  const rockGeo = new THREE.DodecahedronGeometry(0.45, 0)
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#8a8294', roughness: 0.88 })
+  const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 48)
+  rocks.castShadow = true
+  rocks.receiveShadow = true
+  rocks.count = 0
+  scene.add(rocks)
+
+  const trunkGeo = new THREE.CylinderGeometry(0.08, 0.12, 0.7, 5)
+  const canopyGeo = new THREE.SphereGeometry(0.78, 14, 10)
+  const bushGeo = new THREE.SphereGeometry(0.36, 10, 8)
+  const reedGeo = new THREE.ConeGeometry(0.05, 0.55, 4)
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4a32', roughness: 1 })
+  const canopyMat = new THREE.MeshStandardMaterial({ color: '#8fce58', roughness: 0.78, emissive: '#3a3058', emissiveIntensity: 0.08 })
+  const bushMat = new THREE.MeshStandardMaterial({ color: '#4e9a3c', roughness: 0.8 })
+  const reedMat = new THREE.MeshStandardMaterial({ color: '#2f6b34', roughness: 0.7 })
+  const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, 180)
+  const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, 180)
+  const bushes = new THREE.InstancedMesh(bushGeo, bushMat, 180)
+  const reeds = new THREE.InstancedMesh(reedGeo, reedMat, 220)
+  for (const mesh of [trunks, canopies, bushes, reeds]) {
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.count = 0
+    scene.add(mesh)
+  }
+  const canopyColors = new Float32Array(180 * 3)
+  canopies.instanceColor = new THREE.InstancedBufferAttribute(canopyColors, 3)
+
+  const houseProto = buildHouse()
+  const houses = new Map()
+  const people = new Map()
+  const sheep = new Map()
+  const bridgeMeshes = new Map()
+  let millGroup = null
+
+  const brush = new THREE.Mesh(
+    new THREE.TorusGeometry(1, 0.035, 8, 48),
+    new THREE.MeshBasicMaterial({ color: '#fff4b0', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })
+  )
+  brush.rotation.x = Math.PI / 2
+  scene.add(brush)
+  const brushGlow = new THREE.Mesh(
+    new THREE.CircleGeometry(1, 32),
+    new THREE.MeshBasicMaterial({ color: '#ffe08a', transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+  )
+  brushGlow.rotation.x = -Math.PI / 2
+  scene.add(brushGlow)
+
+  const beamGeo = new THREE.CylinderGeometry(0.08, 0.42, 7.5, 16, 1, true)
+  const beamMat = new THREE.MeshBasicMaterial({ color: '#ffe39a', transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
+  const beams = new THREE.InstancedMesh(beamGeo, beamMat, 8)
+  beams.count = 0
+  beams.frustumCulled = false
+  scene.add(beams)
+
+  const fallMat = new THREE.MeshBasicMaterial({ color: '#e7f4f6', transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide })
+  const fallGroup = new THREE.Group()
+  scene.add(fallGroup)
+
+  const dustMat = new THREE.MeshBasicMaterial({ color: '#e6d2b0', transparent: true, opacity: 0.45, depthWrite: false })
+  const dustGroup = new THREE.Group()
+  scene.add(dustGroup)
+
+  const raycaster = new THREE.Raycaster()
+  const pointer = new THREE.Vector2()
+  const dummy = new THREE.Object3D()
+  const color = new THREE.Color()
+  let composer = null
+  if (!mobile) {
+    composer = new EffectComposer(renderer)
+    composer.addPass(new RenderPass(scene, camera))
+    const bloom = new UnrealBloomPass(new THREE.Vector2(canvas.clientWidth, canvas.clientHeight), 0.32, 0.55, 0.86)
+    composer.addPass(bloom)
   }
 
-  function layout() {
-    const pad = 6
-    const fit = Math.min((view.cssW - pad * 2) / COLS, (view.cssH - pad * 2) / ROWS)
-    view.cell = Math.max(8, fit) * view.zoom
-    const mapW = COLS * view.cell
-    const mapH = ROWS * view.cell
-    if (mapW <= view.cssW) view.panX = 0
-    else view.panX = clamp(view.panX, -(mapW - view.cssW) / 2, (mapW - view.cssW) / 2)
-    if (mapH <= view.cssH) view.panY = 0
-    else view.panY = clamp(view.panY, -(mapH - view.cssH) / 2, (mapH - view.cssH) / 2)
-    view.originX = (view.cssW - mapW) / 2 + view.panX
-    view.originY = (view.cssH - mapH) / 2 + view.panY
+  placeRocks()
+  placeCamera()
+
+  function placeCamera() {
+    const pitch = THREE.MathUtils.degToRad(50)
+    const hy = Math.cos(pitch) * view.dist
+    camera.position.set(
+      target.x + Math.cos(view.yaw) * hy,
+      target.y + Math.sin(pitch) * view.dist,
+      target.z + Math.sin(view.yaw) * hy
+    )
+    camera.lookAt(target)
   }
 
-  function screenToWorld(sx, sy) {
-    return { x: (sx - view.originX) / view.cell, y: (sy - view.originY) / view.cell }
+  function placeRocks() {
+    // filled on first sync when world exists
   }
-  function worldToScreen(x, y) {
-    return { x: view.originX + x * view.cell, y: view.originY + y * view.cell }
+
+  function resize() {
+    const w = canvas.clientWidth
+    const h = canvas.clientHeight
+    if (!w || !h) return
+    if (renderer.domElement.width === Math.round(w * renderer.getPixelRatio()) && renderer.domElement.height === Math.round(h * renderer.getPixelRatio())) {
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+      return
+    }
+    renderer.setSize(w, h, false)
+    camera.aspect = w / h
+    camera.updateProjectionMatrix()
+    composer?.setSize(w, h)
   }
-  function zoomBy(factor, sx, sy) {
-    const before = screenToWorld(sx, sy)
-    view.zoom = clamp(view.zoom * factor, 1, 3.1)
-    layout()
-    const after = worldToScreen(before.x, before.y)
-    view.panX += sx - after.x
-    view.panY += sy - after.y
-    layout()
+
+  function paintTerrain(world) {
+    const pos = terrainGeo.attributes.position
+    const col = terrainGeo.attributes.color
+    for (let z = 0; z < VN; z++) {
+      for (let x = 0; x < VN; x++) {
+        const i = z * VN + x
+        const sx = x / SUB
+        const sz = z / SUB
+        const height = sampleGrid(world.h, sx, sz)
+        pos.setXYZ(i, sx * CELL, height, sz * CELL)
+        const slope = Math.abs(sampleGrid(world.h, sx + 1, sz) - sampleGrid(world.h, sx - 1, sz))
+          + Math.abs(sampleGrid(world.h, sx, sz + 1) - sampleGrid(world.h, sx, sz - 1))
+        color.copy(SAND).lerp(SAND_LIT, smoothstep((height - 0.8) / 1.4))
+        color.offsetHSL(0, 0, (hash2(x, z, 8) - 0.5) * 0.06)
+        const g = sampleGrid(world.green, sx, sz)
+        if (g > 0.04) color.lerp(g > 0.65 ? GRASS_DEEP : GRASS, smoothstep(g))
+        if (slope > 0.22) color.lerp(ROCK, smoothstep((slope - 0.22) / 0.4))
+        const wear = sampleGrid(world.wear, sx, sz)
+        const wet = sampleGrid(world.w, sx, sz)
+        if (wear > 0.18 && wet < 0.04) color.lerp(PATH, smoothstep(wear))
+        col.setXYZ(i, color.r, color.g, color.b)
+      }
+    }
+    pos.needsUpdate = true
+    col.needsUpdate = true
+    terrainGeo.computeVertexNormals()
+    skirt.geometry.dispose()
+    skirt.geometry = skirtGeometry(world)
   }
+
+  function paintWater(world, time) {
+    const pos = waterGeo.attributes.position
+    const depth = waterGeo.attributes.aDepth
+    const foam = waterGeo.attributes.aFoam
+    const flow = waterGeo.attributes.aFlow
+    for (let z = 0; z < VN; z++) {
+      for (let x = 0; x < VN; x++) {
+        const i = z * VN + x
+        const sx = x / SUB
+        const sz = z / SUB
+        const d = sampleGrid(world.w, sx, sz)
+        const ground = sampleGrid(world.h, sx, sz)
+        pos.setXYZ(i, sx * CELL, ground + (d > 0.008 ? 0.06 + Math.min(0.28, d * 0.55) : 0), sz * CELL)
+        depth.setX(i, d)
+        const dryNear = sampleGrid(world.w, sx + 1, sz) < 0.02 || sampleGrid(world.w, sx - 1, sz) < 0.02
+        foam.setX(i, d > 0.01 && (d < 0.07 || dryNear) ? 0.75 : 0)
+        flow.setXY(i, sampleGrid(world.flowx, sx, sz), sampleGrid(world.flowz, sx, sz))
+      }
+    }
+    pos.needsUpdate = true
+    depth.needsUpdate = true
+    foam.needsUpdate = true
+    flow.needsUpdate = true
+    waterMat.uniforms.uTime.value = time
+  }
+
+  function syncRocks(world) {
+    let n = 0
+    for (let z = 0; z < N && n < rocks.count; z++) {
+      for (let x = 0; x < N && n < 48; x++) {
+        if (hash2(x, z, world.seed + 9) < 0.972) continue
+        const d = Math.hypot(x - N / 2, z - N / 2) * CELL
+        if (d < 4.2 || d > 14.5) continue
+        const s = 0.28 + hash2(x, z, 2) * 0.55
+        dummy.position.set(x * CELL, world.h[z * N + x] + s * 0.25, z * CELL)
+        dummy.rotation.set(hash2(x, z, 4), hash2(x, z, 5) * 3, 0)
+        dummy.scale.setScalar(s)
+        dummy.updateMatrix()
+        rocks.setMatrixAt(n++, dummy.matrix)
+      }
+    }
+    rocks.count = n
+    rocks.instanceMatrix.needsUpdate = true
+  }
+
+  function syncPlants(world, time) {
+    let trees = 0
+    let bushN = 0
+    let reedN = 0
+    for (const plant of world.plants) {
+      const age = world.simTime - plant.born
+      const scale = plant.born < 0 ? 1 : popScale(age)
+      const y = world.h[plant.iz * N + plant.ix]
+      const sway = Math.sin(time * 1.3 + plant.id) * 0.08
+      if (plant.kind === 'reed' && reedN < 220) {
+        dummy.position.set(plant.x, y + 0.28 * scale, plant.z)
+        dummy.rotation.set(sway, plant.variant * 6, sway * 0.4)
+        dummy.scale.set(scale, scale, scale)
+        dummy.updateMatrix()
+        reeds.setMatrixAt(reedN++, dummy.matrix)
+      } else if (plant.kind === 'bush' && bushN < 180) {
+        dummy.position.set(plant.x, y + 0.28 * scale, plant.z)
+        dummy.rotation.set(0, plant.variant * 4, 0)
+        dummy.scale.setScalar(scale * (0.85 + plant.variant * 0.4))
+        dummy.updateMatrix()
+        bushes.setMatrixAt(bushN++, dummy.matrix)
+      } else if (plant.kind === 'tree' && trees < 180) {
+        dummy.position.set(plant.x, y + 0.35 * scale, plant.z)
+        dummy.rotation.set(0, sway, 0)
+        dummy.scale.set(scale, scale, scale)
+        dummy.updateMatrix()
+        trunks.setMatrixAt(trees, dummy.matrix)
+        const autumn = plant.variant
+        if (autumn > 0.82) color.set('#d84b39')
+        else if (autumn > 0.68) color.set('#e7bb41')
+        else color.set(autumn > 0.4 ? '#8fce55' : '#5ea83a')
+        color.lerp(new THREE.Color('#6a5a86'), 0.18)
+        canopies.setColorAt(trees, color)
+        dummy.position.set(plant.x + sway * 0.2, y + 1.15 * scale, plant.z)
+        dummy.scale.setScalar(scale * (0.95 + plant.variant * 0.35))
+        dummy.updateMatrix()
+        canopies.setMatrixAt(trees, dummy.matrix)
+        trees++
+      }
+    }
+    trunks.count = trees
+    canopies.count = trees
+    bushes.count = bushN
+    reeds.count = reedN
+    trunks.instanceMatrix.needsUpdate = true
+    canopies.instanceMatrix.needsUpdate = true
+    if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true
+    bushes.instanceMatrix.needsUpdate = true
+    reeds.instanceMatrix.needsUpdate = true
+  }
+
+  function syncHouses(world, time) {
+    const night = isNight(world)
+    const alive = new Set()
+    for (const house of world.houses) {
+      if (!house.alive) continue
+      alive.add(house.id)
+      let group = houses.get(house.id)
+      if (!group) {
+        group = houseProto.clone(true)
+        scene.add(group)
+        houses.set(house.id, group)
+      }
+      const age = world.simTime - house.born
+      const s = age < 0 ? 1 : popScale(Math.min(age, 1.1))
+      const y = world.h[worldCell(house.x, house.z)]
+      group.position.set(house.x, y, house.z)
+      group.rotation.y = house.yaw
+      group.scale.setScalar(Math.max(0.05, s))
+      group.traverse((obj) => {
+        if (obj.userData.window) obj.material.emissiveIntensity = night ? 1.4 : 0.05
+      })
+      const smoke = group.getObjectByName('smoke')
+      if (smoke) {
+        smoke.children.forEach((puff, i) => {
+          const k = (time * 0.35 + i * 0.33) % 1
+          puff.position.y = 1.9 + k * 1.1
+          puff.scale.setScalar(0.15 + k * 0.45)
+          puff.material.opacity = (1 - k) * 0.35
+        })
+      }
+    }
+    for (const [id, group] of houses) {
+      if (!alive.has(id)) {
+        scene.remove(group)
+        houses.delete(id)
+      }
+    }
+  }
+
+  function syncActors(world, time) {
+    const seen = new Set()
+    for (const person of world.villagers) {
+      seen.add(person.id)
+      let mesh = people.get(person.id)
+      if (!mesh) {
+        mesh = buildPerson(person.id)
+        scene.add(mesh)
+        people.set(person.id, mesh)
+      }
+      mesh.visible = !person.home
+      const bob = person.moving ? Math.sin(time * 8 + person.id) * 0.06 : 0
+      mesh.position.set(person.x, world.h[worldCell(person.x, person.z)] + bob, person.z)
+      mesh.rotation.y = Math.atan2(person.tx - person.x, person.tz - person.z)
+    }
+    for (const [id, mesh] of people) {
+      if (!seen.has(id)) {
+        scene.remove(mesh)
+        people.delete(id)
+      }
+    }
+    const flock = new Set()
+    for (const animal of world.sheep) {
+      flock.add(animal.id)
+      let mesh = sheep.get(animal.id)
+      if (!mesh) {
+        mesh = buildSheep()
+        scene.add(mesh)
+        sheep.set(animal.id, mesh)
+      }
+      mesh.position.set(animal.x, world.h[worldCell(animal.x, animal.z)], animal.z)
+      mesh.rotation.y = time * 0.2 + animal.id
+    }
+    for (const [id, mesh] of sheep) {
+      if (!flock.has(id)) {
+        scene.remove(mesh)
+        sheep.delete(id)
+      }
+    }
+  }
+
+  function syncBridges(world) {
+    const ids = new Set()
+    for (const bridge of world.bridges) {
+      ids.add(bridge.id)
+      if (bridgeMeshes.has(bridge.id)) continue
+      const mesh = buildBridge(bridge.len)
+      mesh.position.set(bridge.x, world.h[worldCell(bridge.x, bridge.z)] + 0.18, bridge.z)
+      mesh.rotation.y = bridge.yaw
+      scene.add(mesh)
+      bridgeMeshes.set(bridge.id, mesh)
+    }
+    for (const [id, mesh] of bridgeMeshes) {
+      if (!ids.has(id)) {
+        scene.remove(mesh)
+        bridgeMeshes.delete(id)
+      }
+    }
+  }
+
+  function syncMill(world, time) {
+    if (!world.mill) {
+      if (millGroup) {
+        scene.remove(millGroup)
+        millGroup = null
+      }
+      return
+    }
+    if (!millGroup) {
+      millGroup = buildMill()
+      scene.add(millGroup)
+    }
+    const y = world.h[worldCell(world.mill.x, world.mill.z)]
+    millGroup.position.set(world.mill.x, y, world.mill.z)
+    millGroup.rotation.y = world.mill.yaw
+    const wheel = millGroup.getObjectByName('wheel')
+    if (wheel) wheel.rotation.z = time * (1.2 + world.mill.speed * 4)
+  }
+
+  function syncBeams(world) {
+    let n = 0
+    for (const spring of world.springs) {
+      if (n >= 8) break
+      const y = world.h[spring.iz * N + spring.ix]
+      dummy.position.set(spring.ix * CELL, y + 4.2, spring.iz * CELL)
+      dummy.rotation.set(0, 0, 0)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      beams.setMatrixAt(n++, dummy.matrix)
+    }
+    beams.count = n
+    beams.instanceMatrix.needsUpdate = true
+  }
+
+  function syncFalls(world) {
+    while (fallGroup.children.length < world.falls.length) {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 2.4), fallMat)
+      fallGroup.add(mesh)
+    }
+    fallGroup.children.forEach((mesh, i) => {
+      const fall = world.falls[i]
+      if (!fall) {
+        mesh.visible = false
+        return
+      }
+      mesh.visible = true
+      mesh.position.set(fall.x, fall.y - 0.9, fall.z)
+      mesh.scale.set(fall.edge ? 1.4 : 0.9, fall.edge ? 2.2 : 1.1, 1)
+      mesh.lookAt(camera.position.x, mesh.position.y, camera.position.z)
+    })
+  }
+
+  function syncDust(world) {
+    while (dustGroup.children.length < world.dust.length) {
+      dustGroup.add(new THREE.Mesh(new THREE.SphereGeometry(0.4, 8, 6), dustMat.clone()))
+    }
+    dustGroup.children.forEach((mesh, i) => {
+      const puff = world.dust[i]
+      if (!puff) {
+        mesh.visible = false
+        return
+      }
+      mesh.visible = true
+      const k = 1 - puff.life / 0.8
+      mesh.position.set(puff.x, world.h[worldCell(puff.x, puff.z)] + 0.4 + k, puff.z)
+      mesh.scale.setScalar(0.4 + k * 1.6)
+      mesh.material.opacity = (1 - k) * 0.4
+    })
+  }
+
+  function applyAtmosphere(world) {
+    const tod = timeOfDay(world)
+    const elev = Math.sin(clamp((tod - 0.12) / 0.7, 0, 1) * Math.PI)
+    const golden = smoothstep(1 - Math.abs(tod - 0.7) / 0.12)
+    const night = isNight(world) ? 1 : 0
+    sun.intensity = 0.08 + elev * 1.6
+    sun.color.set(golden > 0.2 ? '#ffb06a' : '#ffe3b8')
+    sun.position.set(-16, 4 + elev * 24, 12)
+    hemi.intensity = 0.35 + (1 - night) * 0.4
+    hemi.color.set(night ? '#1d2a48' : '#ffe7c8')
+    hemi.groundColor.set(night ? '#243044' : '#3f7d78')
+    const fogColor = night ? new THREE.Color('#243049') : golden > 0.25 ? new THREE.Color('#f3b894') : SKY
+    scene.background.copy(fogColor)
+    scene.fog.color.copy(fogColor)
+    renderer.toneMappingExposure = night ? 0.72 : 1.05 + golden * 0.08
+  }
+
+  function render(world, time) {
+    paintTerrain(world)
+    paintWater(world, time)
+    syncRocks(world)
+    syncPlants(world, time)
+    syncHouses(world, time)
+    syncActors(world, time)
+    syncBridges(world)
+    syncMill(world, time)
+    syncBeams(world)
+    syncFalls(world)
+    syncDust(world)
+    applyAtmosphere(world)
+    placeCamera()
+    if (composer) composer.render()
+    else renderer.render(scene, camera)
+  }
+
+  function pick(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect()
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1
+    raycaster.setFromCamera(pointer, camera)
+    const hit = raycaster.intersectObject(terrain, false)[0]
+    if (!hit) return null
+    return { x: hit.point.x, z: hit.point.z, y: hit.point.y }
+  }
+
+  function setBrush(point, radius, visible) {
+    brush.visible = visible && !!point
+    brushGlow.visible = brush.visible
+    if (!point) return
+    brush.position.set(point.x, point.y + 0.08, point.z)
+    brush.scale.setScalar(radius)
+    brushGlow.position.set(point.x, point.y + 0.05, point.z)
+    brushGlow.scale.setScalar(radius * 0.85)
+  }
+
   function panBy(dx, dy) {
-    view.panX += dx
-    view.panY += dy
-    layout()
-  }
-  function resetZoom() {
-    view.zoom = 1
-    view.panX = 0
-    view.panY = 0
-    layout()
-  }
-
-  function burst(kind, x, y) {
-    const n = kind === 'house' ? 14 : kind === 'dig' ? 6 : 8
-    for (let i = 0; i < n; i++) {
-      const ang = Math.random() * Math.PI * 2
-      const sp = kind === 'dig' ? 0.4 + Math.random() * 0.8 : 0.3 + Math.random() * 1.1
-      particles.push({
-        kind,
-        x: x + (Math.random() - 0.5) * 0.4,
-        y: y + (Math.random() - 0.5) * 0.3,
-        vx: Math.cos(ang) * sp,
-        vy: Math.sin(ang) * sp - (kind === 'dig' ? 0.2 : 0.8),
-        life: 0,
-        max: kind === 'house' ? 1.1 : 0.7,
-        color: kind === 'dig' ? [150, 110, 70] : [255, 214, 120],
-        size: kind === 'house' ? 2.2 : 1.6
-      })
-    }
+    camera.updateMatrixWorld()
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
+    right.y = 0
+    right.normalize()
+    const forward = new THREE.Vector3().subVectors(target, camera.position)
+    forward.y = 0
+    forward.normalize()
+    const scale = view.dist * 0.0016
+    target.addScaledVector(right, -dx * scale)
+    target.addScaledVector(forward, dy * scale)
+    target.x = clamp(target.x, 2, SIZE - 2)
+    target.z = clamp(target.z, 2, SIZE - 2)
   }
 
-  function spawnAmbient(game, dt) {
-    if (view.reduce || particles.length > 70) return
-    const season = seasonIndex(game)
-    const t = timeOfDay(game)
-    const phase = phaseOf(t)
-    const chance = dt * 4
-    if (season === 3 && Math.random() < chance) {
-      particles.push({ kind: 'snow', x: Math.random() * COLS, y: -0.4, vx: 0.15, vy: 1.1, life: 0, max: 7, color: [250, 252, 255], size: 1.4 })
-    } else if (season === 2 && Math.random() < chance * 0.7) {
-      particles.push({ kind: 'leaf', x: Math.random() * COLS, y: -0.3, vx: 0.25, vy: 0.55, life: 0, max: 8, color: [196, 112, 48], size: 2 })
-    } else if (season === 0 && phase !== 'night' && game.stats.grass > 24 && Math.random() < chance * 0.45) {
-      particles.push({ kind: 'petal', x: Math.random() * COLS, y: -0.3, vx: 0.2, vy: 0.35, life: 0, max: 9, color: [244, 176, 196], size: 1.8 })
-    }
-    if (season === 1 && phase === 'night' && Math.random() < dt * 1.2 && particles.filter((p) => p.kind === 'fly').length < 10) {
-      particles.push({
-        kind: 'fly',
-        x: 2 + Math.random() * (COLS - 4),
-        y: 2 + Math.random() * (ROWS - 4),
-        vx: 0,
-        vy: 0,
-        life: 0,
-        max: 4 + Math.random() * 3,
-        color: [220, 255, 140],
-        size: 1.5
-      })
-    }
+  function zoomBy(factor) {
+    view.dist = clamp(view.dist / factor, 8, 46)
   }
 
-  function draw(game, ui, now) {
-    const dt = Math.min(0.05, (now - last) / 1000)
-    last = now
-    layout()
-    ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0)
-    const season = seasonIndex(game)
-    const tod = timeOfDay(game)
-    const phase = phaseOf(tod)
-    ctx.fillStyle = paper(phase, season)
-    ctx.fillRect(0, 0, view.cssW, view.cssH)
-    drawTerrain(game, season, tod)
-    drawWater(game, season, now)
-    drawReeds(game)
-    drawEntities(game, season, phase, now)
-    drawGrade(game, tod, season)
-    drawLights(game, tod)
-    spawnAmbient(game, dt)
-    drawParticles(dt, now)
-    drawOverlay(game, ui, now)
-    vignette()
-  }
-
-  function paper(phase, season) {
-    if (phase === 'night') return '#1c2836'
-    if (phase === 'dusk') return '#e4b08a'
-    if (phase === 'dawn') return '#f0c4a6'
-    if (season === 3) return '#e3e0d2'
-    return '#e8d3ae'
-  }
-
-  function groundCanvas() {
-    if (view.ground) return view.ground
-    view.ground = document.createElement('canvas')
-    view.ground.width = COLS
-    view.ground.height = ROWS
-    view.gctx = view.ground.getContext('2d', { willReadFrequently: true })
-    view.waterLayer = document.createElement('canvas')
-    view.waterLayer.width = COLS * 4
-    view.waterLayer.height = ROWS * 4
-    view.wctx = view.waterLayer.getContext('2d')
-    return view.ground
-  }
-
-  function drawTerrain(game, season, tod) {
-    groundCanvas()
-    const sun = Math.cos((tod - 0.18) * Math.PI * 2)
-    const img = view.gctx.createImageData(COLS, ROWS)
-    const data = img.data
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const i = y * COLS + x
-        const elev = game.elev[i]
-        const left = game.elev[y * COLS + Math.max(0, x - 1)]
-        const right = game.elev[y * COLS + Math.min(COLS - 1, x + 1)]
-        const up = game.elev[Math.max(0, y - 1) * COLS + x]
-        const down = game.elev[Math.min(ROWS - 1, y + 1) * COLS + x]
-        const light = clamp(0.9 + (-(right - left) * sun - (down - up) * 0.7) * 4.6, 0.68, 1.16)
-        const carve = game.original[i] - elev
-        let grass = GRASS
-        if (season === 2) grass = GRASS_AUTUMN
-        if (season === 3) grass = GRASS_WINTER
-        if (game.moisture[i] > 0.55 && season !== 3) grass = mix(GRASS, GRASS_DEEP, 0.55)
-        const dry = mix([222, 196, 142], [150, 116, 74], smooth((elev - 0.46) / 0.4))
-        let col = mix(dry, grass, smooth(game.green[i]))
-        if (elev > 0.78) col = mix(col, ROCK, smooth((elev - 0.78) / 0.16))
-        if (carve > 0.05 && game.shown[i] < 0.035) col = mix(col, SOIL, Math.min(1, carve * 4.2))
-        if (game.path[i]) col = mix(col, PATH, 0.8)
-        if (game.garden[i] > 0) col = mix(col, [128, 86, 48], 0.62)
-        col = shade(col, light)
-        const p = i * 4
-        data[p] = col[0]
-        data[p + 1] = col[1]
-        data[p + 2] = col[2]
-        data[p + 3] = 255
-      }
-    }
-    view.gctx.putImageData(img, 0, 0)
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
-    const mapW = COLS * view.cell
-    const mapH = ROWS * view.cell
-    ctx.drawImage(view.ground, view.originX, view.originY, mapW, mapH)
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const i = y * COLS + x
-        const [rx, ry, rw, rh] = rect(x, y)
-        if (game.garden[i] > 0.15 && game.shown[i] < 0.04) drawCrops(rx, ry, rw, game.garden[i], season, x, y)
-        else if (game.green[i] > 0.5 && game.shown[i] < 0.04 && !game.path[i] && hash2(x, y, 5) > 0.62) {
-          blade(rx, ry, rw, rh, game.green[i], season, x, y)
-        }
-        if (game.green[i] > 0.66 && game.moisture[i] > 0.4 && season !== 3 && hash2(x, y, 9) > (season === 0 ? 0.62 : 0.84)) {
-          blossom(rx + rw * (0.3 + hash2(x, y, 8) * 0.4), ry + rh * 0.62, rw, hash2(x, y, 13), 0.95)
-        }
-        if (game.solid[i] && x > 0 && y > 0 && x < COLS - 1 && y < ROWS - 1 && hash2(x, y, 4) > 0.25) {
-          drawPebble(rx + rw * 0.5, ry + rh * 0.55, rw)
-        }
-      }
-    }
-  }
-
-  function drawPebble(x, y, size) {
-    ctx.fillStyle = 'rgba(120, 110, 98, 0.85)'
-    ctx.beginPath()
-    ctx.ellipse(x, y, size * 0.16, size * 0.1, 0.4, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = 'rgba(168, 158, 146, 0.9)'
-    ctx.beginPath()
-    ctx.ellipse(x - size * 0.16, y + size * 0.08, size * 0.1, size * 0.07, -0.3, 0, Math.PI * 2)
-    ctx.fill()
-  }
-
-  function rect(x, y) {
-    const x0 = Math.round(view.originX + x * view.cell)
-    const y0 = Math.round(view.originY + y * view.cell)
-    const x1 = Math.round(view.originX + (x + 1) * view.cell)
-    const y1 = Math.round(view.originY + (y + 1) * view.cell)
-    return [x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)]
-  }
-
-  function blade(rx, ry, rw, rh, green, season, x, y) {
-    const col = season === 2 ? '#8a6a28' : season === 3 ? '#6d7358' : green > 0.75 ? '#3f6d32' : '#5d8a3e'
-    ctx.strokeStyle = col
-    ctx.lineWidth = 1
-    ctx.lineCap = 'round'
-    const n = 2 + ((x * 3 + y) % 2)
-    for (let k = 0; k < n; k++) {
-      const px = rx + rw * (0.28 + ((hash2(x + k, y, 2) * 0.5) % 0.5))
-      const py = ry + rh * 0.78
-      const h = rh * (0.28 + hash2(x, y + k, 4) * 0.28) * Math.min(1, green + 0.2)
-      ctx.beginPath()
-      ctx.moveTo(px, py)
-      ctx.quadraticCurveTo(px + rw * 0.08, py - h * 0.6, px - rw * 0.02, py - h)
-      ctx.stroke()
-    }
-  }
-
-  function blossom(x, y, size, salt, alpha) {
-    const colors = ['#f2d35c', '#f4a3c2', '#f7f4ea', '#e39ad4', '#f0a05a']
-    ctx.globalAlpha = alpha
-    ctx.fillStyle = colors[Math.floor(salt * colors.length) % colors.length]
-    ctx.beginPath()
-    ctx.arc(x, y, Math.max(1.2, size * 0.09), 0, Math.PI * 2)
-    ctx.fill()
-    ctx.globalAlpha = 1
-  }
-
-  function drawCrops(rx, ry, rw, grow, season, x, y) {
-    ctx.save()
-    if (season === 3) {
-      ctx.fillStyle = 'rgba(90,70,40,0.25)'
-      ctx.fillRect(rx + 2, ry + rw * 0.25, rw - 4, rw * 0.5)
-      ctx.restore()
-      return
-    }
-    const rows = 3
-    for (let k = 0; k < rows; k++) {
-      const y0 = ry + rw * (0.28 + k * 0.18)
-      ctx.strokeStyle = grow > 0.55 ? '#3f7a34' : '#6a8f48'
-      ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.moveTo(rx + 3, y0)
-      ctx.lineTo(rx + rw - 3, y0)
-      ctx.stroke()
-      if (grow > 0.45 && season !== 0) {
-        ctx.fillStyle = season === 2 ? '#e07a28' : '#d6453d'
-        const dots = season === 2 ? 2 : 3
-        for (let d = 0; d < dots; d++) {
-          const px = rx + 5 + ((hash2(x + d, y + k, 8) * rw) % (rw - 10))
-          ctx.beginPath()
-          ctx.arc(px, y0 - 1, season === 2 ? 1.7 : 1.2, 0, Math.PI * 2)
-          ctx.fill()
-        }
-      }
-    }
-    ctx.restore()
-  }
-
-  function drawWater(game, season, now) {
-    groundCanvas()
-    const wctx = view.wctx
-    const scale = 4
-    wctx.clearRect(0, 0, COLS * scale, ROWS * scale)
-    const t = now / 1000
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const i = y * COLS + x
-        const depth = game.shown[i]
-        if (depth < 0.012) continue
-        const shallow = season === 3 ? [186, 214, 220] : [168, 214, 204]
-        const deep = [32, 112, 132]
-        const body = mix(shallow, deep, Math.min(1, depth / 0.16))
-        const px = (x + 0.5) * scale
-        const py = (y + 0.5) * scale
-        const radius = 2.15 + Math.min(2.4, depth * 8)
-        wctx.fillStyle = css(mix(shallow, [214, 196, 150], 0.25), 0.35)
-        wctx.beginPath()
-        wctx.arc(px, py, radius + 1.3, 0, Math.PI * 2)
-        wctx.fill()
-        wctx.fillStyle = css(body, 0.88)
-        wctx.beginPath()
-        wctx.arc(px, py, radius, 0, Math.PI * 2)
-        wctx.fill()
-      }
-    }
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(view.waterLayer, view.originX, view.originY, COLS * view.cell, ROWS * view.cell)
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const i = y * COLS + x
-        const depth = game.shown[i]
-        if (depth < 0.03 || hash2(x, y, 3) < 0.55) continue
-        const c = worldToScreen(x + 0.5, y + 0.5)
-        const fx = game.flowx[i]
-        const fy = game.flowy[i]
-        const flow = Math.hypot(fx, fy)
-        const drift = (t * (0.45 + flow) + hash2(x, y, 6)) % 1
-        ctx.fillStyle = 'rgba(255,255,255,0.55)'
-        ctx.beginPath()
-        ctx.arc(c.x + fx * view.cell * (drift - 0.5) * 0.7, c.y + fy * view.cell * (drift - 0.5) * 0.7, Math.max(0.8, view.cell * 0.045), 0, Math.PI * 2)
-        ctx.fill()
-        if (depth > 0.11 && hash2(x, y, 17) > 0.8) {
-          const fp = (t * 0.22 + hash2(x, y, 19)) % 1
-          ctx.fillStyle = 'rgba(24, 64, 78, 0.35)'
-          ctx.beginPath()
-          ctx.ellipse(c.x + (fp - 0.5) * view.cell * 0.4, c.y, view.cell * 0.09, view.cell * 0.035, fx * 0.5, 0, Math.PI * 2)
-          ctx.fill()
-        }
-      }
-    }
-    const s = worldToScreen(game.spring.x + 0.5, game.spring.y + 0.5)
-    const glow = ctx.createRadialGradient(s.x, s.y, view.cell * 0.2, s.x, s.y, view.cell * 2.4)
-    glow.addColorStop(0, 'rgba(220,255,250,0.28)')
-    glow.addColorStop(1, 'rgba(220,255,250,0)')
-    ctx.fillStyle = glow
-    ctx.beginPath()
-    ctx.arc(s.x, s.y, view.cell * 2.4, 0, Math.PI * 2)
-    ctx.fill()
-  }
-
-  function drawReeds(game) {
-    ctx.strokeStyle = '#3e6a40'
-    ctx.lineWidth = 1
-    ctx.lineCap = 'round'
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        if (hash2(x, y, 23) < 0.78) continue
-        const i = y * COLS + x
-        if (game.shown[i] > 0.03 || game.green[i] < 0.25) continue
-        let shore = false
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nx = x + dx
-          const ny = y + dy
-          if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue
-          if (game.shown[ny * COLS + nx] > 0.04) shore = true
-        }
-        if (!shore) continue
-        const c = worldToScreen(x + 0.35, y + 0.7)
-        ctx.beginPath()
-        ctx.moveTo(c.x, c.y)
-        ctx.lineTo(c.x + view.cell * 0.05, c.y - view.cell * 0.45)
-        ctx.moveTo(c.x + view.cell * 0.16, c.y)
-        ctx.lineTo(c.x + view.cell * 0.22, c.y - view.cell * 0.32)
-        ctx.stroke()
-      }
-    }
-  }
-
-  function drawEntities(game, season, phase, now) {
-    const ents = []
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const i = y * COLS + x
-        const kind = game.plant[i]
-        if (!kind || game.growth[i] < 0.05) continue
-        if (game.original[i] - game.elev[i] > 0.1) continue
-        ents.push({ y: y + 0.8, draw: (c) => drawPlant(c, x + 0.5, y + 0.72, game.growth[i], kind, season, now, hash2(x, y, 4)) })
-      }
-    }
-    for (const obj of game.objects) ents.push({ y: obj.y + 0.8, draw: (c) => drawObject(c, game, obj, season, phase, now) })
-    for (const house of game.houses) ents.push({ y: house.y + 2, draw: (c) => drawHouse(c, house, phase, now) })
-    for (const duck of game.ducks) ents.push({ y: duck.y, draw: (c) => drawDuck(c, duck, now) })
-    for (const v of game.villagers) {
-      if (asleepInside(game, v)) continue
-      ents.push({ y: v.y, draw: (c) => drawPerson(c, game, v, season, now) })
-    }
-    ents.sort((a, b) => a.y - b.y)
-    for (const ent of ents) ent.draw(ctx)
-  }
-
-  function drawPlant(c, x, y, growth, kind, season, now, salt) {
-    const p = worldToScreen(x, y)
-    const sway = view.reduce ? 0 : Math.sin(now / 700 + salt * 12) * view.cell * 0.05 * growth
-    const h = view.cell * (0.35 + growth * (kind === 3 ? 0.7 : 1.35))
-    c.fillStyle = 'rgba(60,45,25,0.16)'
-    c.beginPath()
-    c.ellipse(p.x, p.y + view.cell * 0.08, view.cell * 0.28 * growth, view.cell * 0.1 * growth, 0, 0, Math.PI * 2)
-    c.fill()
-    if (growth < 0.22) {
-      c.strokeStyle = '#4d7a38'
-      c.lineWidth = 1.4
-      c.beginPath()
-      c.moveTo(p.x, p.y)
-      c.lineTo(p.x + sway, p.y - h)
-      c.stroke()
-      c.fillStyle = '#b6d86a'
-      c.beginPath()
-      c.arc(p.x + sway, p.y - h, view.cell * 0.1, 0, Math.PI * 2)
-      c.fill()
-      return
-    }
-    if (kind === 2) {
-      const layers = [[0.55, '#2f5d3a'], [0.38, '#3f7348'], [0.22, '#6ea15a']]
-      c.fillStyle = '#6a4a2e'
-      c.fillRect(p.x - view.cell * 0.04, p.y - h * 0.35, view.cell * 0.08, h * 0.4)
-      layers.forEach((layer, index) => {
-        c.fillStyle = layer[1]
-        c.beginPath()
-        c.moveTo(p.x + sway, p.y - h * (0.45 + index * 0.18))
-        c.lineTo(p.x - view.cell * layer[0] + sway, p.y - h * (0.15 + index * 0.12))
-        c.lineTo(p.x + view.cell * layer[0] + sway, p.y - h * (0.15 + index * 0.12))
-        c.closePath()
-        c.fill()
-      })
-      return
-    }
-    if (kind === 3) {
-      c.fillStyle = season === 2 ? '#c47a32' : season === 3 ? '#5c6848' : '#4f8a3e'
-      c.beginPath()
-      c.arc(p.x + sway, p.y - h * 0.45, view.cell * 0.28 * growth, 0, Math.PI * 2)
-      c.fill()
-      c.fillStyle = season === 2 ? '#e0a050' : '#7db85a'
-      c.beginPath()
-      c.arc(p.x - view.cell * 0.12 + sway, p.y - h * 0.62, view.cell * 0.16 * growth, 0, Math.PI * 2)
-      c.fill()
-      return
-    }
-    c.fillStyle = '#6d452c'
-    c.fillRect(p.x - view.cell * 0.045, p.y - h * 0.42, view.cell * 0.09, h * 0.46)
-    if (season === 3) {
-      c.strokeStyle = '#6a4e38'
-      c.lineWidth = 1.3
-      c.beginPath()
-      c.moveTo(p.x, p.y - h * 0.2)
-      c.lineTo(p.x + sway, p.y - h)
-      c.moveTo(p.x + sway, p.y - h * 0.75)
-      c.lineTo(p.x - view.cell * 0.28 + sway, p.y - h * 0.95)
-      c.moveTo(p.x + sway, p.y - h * 0.68)
-      c.lineTo(p.x + view.cell * 0.3 + sway, p.y - h * 0.9)
-      c.stroke()
-      return
-    }
-    const canopy = season === 2 ? [196, 112, 48] : season === 0 && growth > 0.75 ? [214, 154, 176] : salt > 0.5 ? [86, 150, 64] : [64, 122, 58]
-    const r = view.cell * (0.22 + growth * 0.38)
-    const cy = p.y - h * 0.62
-    c.fillStyle = css(shade(canopy, 0.82))
-    c.beginPath()
-    c.arc(p.x + sway, cy + r * 0.25, r * 0.92, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = css(canopy)
-    c.beginPath()
-    c.arc(p.x - r * 0.32 + sway, cy, r * 0.72, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = css(shade(canopy, 1.18))
-    c.beginPath()
-    c.arc(p.x + r * 0.1 + sway, cy - r * 0.28, r * 0.55, 0, Math.PI * 2)
-    c.fill()
-    if (season === 0 && growth > 0.7) {
-      for (let k = 0; k < 4; k++) blossom(p.x + Math.cos(k * 2 + salt * 6) * r * 0.6 + sway, cy + Math.sin(k) * r * 0.35, view.cell, salt + k * 0.2, 0.9)
-    }
-  }
-
-  function drawObject(c, game, obj, season, phase, now) {
-    const pop = clamp((obj.age || 10) / 0.35, 0, 1)
-    const scale = 0.7 + 0.3 * (1 - Math.pow(1 - pop, 3))
-    if (obj.type === 'bridge') return drawBridge(c, obj, scale)
-    const p = worldToScreen(obj.x + 0.5, obj.y + 0.72)
-    c.save()
-    c.translate(p.x, p.y)
-    c.scale(scale, scale)
-    c.translate(-p.x, -p.y)
-    if (obj.type === 'tree') drawPlant(c, obj.x + 0.5, obj.y + 0.72, 1, 1, season, now, obj.id * 0.17)
-    else if (obj.type === 'flowers') drawFlowerPatch(c, p)
-    else if (obj.type === 'mill') drawMill(c, game, obj, p, now)
-    else if (obj.type === 'well') drawWell(c, p)
-    else if (obj.type === 'boat') drawBoat(c, p, now)
-    else if (obj.type === 'chickens') drawChickens(c, p, now)
-    else if (obj.type === 'sheep') drawSheep(c, p, now)
-    else if (obj.type === 'lantern') drawLantern(c, p, phase, now)
-    else if (obj.type === 'bench') drawBench(c, p)
-    else if (obj.type === 'hive') drawHive(c, p, now)
-    c.restore()
-  }
-
-  function drawFlowerPatch(c, p) {
-    const colors = ['#f2d35c', '#f4a3c2', '#f7f4ea', '#e39ad4', '#f0a05a']
-    for (let i = 0; i < 5; i++) {
-      const ang = i * 1.3
-      const x = p.x + Math.cos(ang) * view.cell * 0.22
-      const y = p.y + Math.sin(ang) * view.cell * 0.12
-      c.strokeStyle = '#3e6b34'
-      c.lineWidth = 1
-      c.beginPath()
-      c.moveTo(x, y + 4)
-      c.lineTo(x, y)
-      c.stroke()
-      c.fillStyle = colors[i]
-      c.beginPath()
-      c.arc(x, y - 1, view.cell * 0.1, 0, Math.PI * 2)
-      c.fill()
-    }
-  }
-
-  function drawBridge(c, obj, scale) {
-    const spans = obj.spans
-    const horiz = spans.every((s) => s.y === spans[0].y)
-    for (const s of spans) {
-      const p = worldToScreen(s.x + 0.5, s.y + 0.5)
-      c.save()
-      c.translate(p.x, p.y)
-      c.scale(scale, scale)
-      c.fillStyle = 'rgba(60,40,20,0.15)'
-      c.fillRect(-view.cell * 0.42, view.cell * 0.12, view.cell * 0.84, view.cell * 0.12)
-      c.fillStyle = '#9a6840'
-      if (horiz) c.fillRect(-view.cell * 0.48, -view.cell * 0.16, view.cell * 0.96, view.cell * 0.32)
-      else c.fillRect(-view.cell * 0.16, -view.cell * 0.48, view.cell * 0.32, view.cell * 0.96)
-      c.strokeStyle = '#6e4528'
-      c.lineWidth = 1
-      c.strokeRect(horiz ? -view.cell * 0.48 : -view.cell * 0.16, horiz ? -view.cell * 0.16 : -view.cell * 0.48, horiz ? view.cell * 0.96 : view.cell * 0.32, horiz ? view.cell * 0.32 : view.cell * 0.96)
-      c.fillStyle = '#c4925c'
-      if (horiz) {
-        for (let k = -1; k <= 1; k++) c.fillRect(-view.cell * 0.5, k * view.cell * 0.1 - 1, view.cell, 2)
-      }
-      c.restore()
-    }
-  }
-
-  function drawMill(c, game, obj, p, now) {
-    c.fillStyle = 'rgba(60,40,20,0.15)'
-    c.beginPath()
-    c.ellipse(p.x, p.y + view.cell * 0.2, view.cell * 0.4, view.cell * 0.12, 0, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = '#d9c7a4'
-    roundRect(c, p.x - view.cell * 0.28, p.y - view.cell * 0.55, view.cell * 0.5, view.cell * 0.62, 2)
-    c.fill()
-    c.fillStyle = '#8e3b34'
-    c.beginPath()
-    c.moveTo(p.x - view.cell * 0.4, p.y - view.cell * 0.42)
-    c.lineTo(p.x, p.y - view.cell * 1.05)
-    c.lineTo(p.x + view.cell * 0.4, p.y - view.cell * 0.42)
-    c.closePath()
-    c.fill()
-    let wx = p.x + view.cell * 0.42
-    let wy = p.y - view.cell * 0.05
-    const x = Math.round(obj.x)
-    const y = Math.round(obj.y)
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx
-      const ny = y + dy
-      if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) continue
-      if (game.water[ny * COLS + nx] > 0.04) {
-        wx = p.x + dx * view.cell * 0.46
-        wy = p.y + dy * view.cell * 0.2
-      }
-    }
-    const spin = obj.active ? now / 280 : now / 2200
-    c.save()
-    c.translate(wx, wy)
-    c.rotate(view.reduce ? 0 : spin)
-    c.strokeStyle = '#6a4630'
-    c.lineWidth = 2
-    c.beginPath()
-    c.arc(0, 0, view.cell * 0.2, 0, Math.PI * 2)
-    c.stroke()
-    c.beginPath()
-    c.moveTo(-view.cell * 0.2, 0)
-    c.lineTo(view.cell * 0.2, 0)
-    c.moveTo(0, -view.cell * 0.2)
-    c.lineTo(0, view.cell * 0.2)
-    c.stroke()
-    c.restore()
-  }
-
-  function drawWell(c, p) {
-    c.fillStyle = '#8d8478'
-    c.beginPath()
-    c.ellipse(p.x, p.y, view.cell * 0.28, view.cell * 0.16, 0, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = '#243842'
-    c.beginPath()
-    c.ellipse(p.x, p.y, view.cell * 0.16, view.cell * 0.09, 0, 0, Math.PI * 2)
-    c.fill()
-    c.strokeStyle = '#6e5438'
-    c.lineWidth = 2
-    c.beginPath()
-    c.moveTo(p.x - view.cell * 0.22, p.y)
-    c.lineTo(p.x - view.cell * 0.16, p.y - view.cell * 0.48)
-    c.lineTo(p.x + view.cell * 0.16, p.y - view.cell * 0.48)
-    c.lineTo(p.x + view.cell * 0.22, p.y)
-    c.stroke()
-    c.fillStyle = '#a63d32'
-    c.beginPath()
-    c.moveTo(p.x - view.cell * 0.26, p.y - view.cell * 0.42)
-    c.lineTo(p.x, p.y - view.cell * 0.68)
-    c.lineTo(p.x + view.cell * 0.26, p.y - view.cell * 0.42)
-    c.fill()
-  }
-
-  function drawBoat(c, p, now) {
-    const bob = view.reduce ? 0 : Math.sin(now / 500) * view.cell * 0.04
-    c.fillStyle = 'rgba(40,70,80,0.2)'
-    c.beginPath()
-    c.ellipse(p.x, p.y + view.cell * 0.16 + bob, view.cell * 0.32, view.cell * 0.08, 0, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = '#8d5434'
-    c.beginPath()
-    c.ellipse(p.x, p.y + bob, view.cell * 0.34, view.cell * 0.13, 0, 0, Math.PI)
-    c.fill()
-    c.fillStyle = '#c99562'
-    c.beginPath()
-    c.ellipse(p.x, p.y - view.cell * 0.02 + bob, view.cell * 0.22, view.cell * 0.07, 0, 0, Math.PI)
-    c.fill()
-  }
-
-  function drawChickens(c, p, now) {
-    for (let i = 0; i < 3; i++) {
-      const x = p.x + Math.sin(now / 700 + i * 2) * view.cell * 0.28
-      const y = p.y + Math.cos(now / 900 + i) * view.cell * 0.12
-      const peck = view.reduce ? 0 : Math.max(0, Math.sin(now / 180 + i)) * 2
-      c.fillStyle = i === 2 ? '#f2f2f2' : '#f4e2b0'
-      c.beginPath()
-      c.ellipse(x, y, view.cell * 0.12, view.cell * 0.08, 0, 0, Math.PI * 2)
-      c.fill()
-      c.fillStyle = '#e07a32'
-      c.beginPath()
-      c.arc(x + view.cell * 0.1, y - view.cell * 0.04 + peck, view.cell * 0.045, 0, Math.PI * 2)
-      c.fill()
-    }
-  }
-
-  function drawSheep(c, p, now) {
-    for (let i = 0; i < 2; i++) {
-      const x = p.x + (i === 0 ? -1 : 1) * view.cell * 0.18 + Math.sin(now / 1100 + i) * 2
-      const y = p.y + Math.cos(now / 1000 + i) * 1.5
-      c.fillStyle = '#f7f4ee'
-      c.beginPath()
-      c.arc(x, y, view.cell * 0.16, 0, Math.PI * 2)
-      c.arc(x + view.cell * 0.1, y + 1, view.cell * 0.12, 0, Math.PI * 2)
-      c.fill()
-      c.fillStyle = '#3a3128'
-      c.beginPath()
-      c.arc(x + view.cell * 0.16, y - 1, view.cell * 0.05, 0, Math.PI * 2)
-      c.fill()
-    }
-  }
-
-  function drawLantern(c, p, phase, now) {
-    c.strokeStyle = '#5c4634'
-    c.lineWidth = 2
-    c.beginPath()
-    c.moveTo(p.x, p.y + view.cell * 0.15)
-    c.lineTo(p.x, p.y - view.cell * 0.42)
-    c.stroke()
-    const flicker = phase === 'day' ? 0.45 : 0.75 + Math.sin(now / 120) * 0.2
-    c.fillStyle = `rgba(255, 196, 90, ${flicker})`
-    roundRect(c, p.x - view.cell * 0.08, p.y - view.cell * 0.58, view.cell * 0.16, view.cell * 0.2, 2)
-    c.fill()
-  }
-
-  function drawBench(c, p) {
-    c.fillStyle = '#8a5a34'
-    c.fillRect(p.x - view.cell * 0.28, p.y - view.cell * 0.08, view.cell * 0.56, view.cell * 0.08)
-    c.fillRect(p.x - view.cell * 0.24, p.y - view.cell * 0.22, view.cell * 0.08, view.cell * 0.16)
-    c.fillRect(p.x + view.cell * 0.16, p.y - view.cell * 0.22, view.cell * 0.08, view.cell * 0.16)
-  }
-
-  function drawHive(c, p, now) {
-    c.fillStyle = '#e2b44a'
-    roundRect(c, p.x - view.cell * 0.14, p.y - view.cell * 0.42, view.cell * 0.28, view.cell * 0.36, 4)
-    c.fill()
-    c.fillStyle = '#6a4630'
-    c.fillRect(p.x - view.cell * 0.05, p.y - view.cell * 0.18, view.cell * 0.1, view.cell * 0.08)
-    if (!view.reduce) {
-      const ang = now / 400
-      c.fillStyle = '#3a3128'
-      c.beginPath()
-      c.arc(p.x + Math.cos(ang) * view.cell * 0.28, p.y - view.cell * 0.2 + Math.sin(ang * 1.3) * view.cell * 0.12, 1.3, 0, Math.PI * 2)
-      c.fill()
-    }
-  }
-
-  function drawHouse(c, house, phase, now) {
-    const p = worldToScreen(house.x + 1, house.y + 1.35)
-    const grow = 1 - Math.pow(1 - clamp(house.progress, 0, 1), 2)
-    const w = view.cell * 1.7 * Math.max(0.2, grow)
-    const h = view.cell * 1.25 * Math.max(0.2, grow)
-    c.fillStyle = 'rgba(70,50,30,0.16)'
-    c.beginPath()
-    c.ellipse(p.x, p.y + view.cell * 0.22, w * 0.48, view.cell * 0.12, 0, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = house.wall
-    roundRect(c, p.x - w * 0.42, p.y - h * 0.25, w * 0.84, h * 0.5, 2)
-    c.fill()
-    c.fillStyle = '#6e5438'
-    c.fillRect(p.x - w * 0.08, p.y - h * 0.02, w * 0.16, h * 0.28)
-    const night = phase === 'night' || phase === 'dusk'
-    c.fillStyle = night && house.progress >= 1 ? '#ffd27a' : '#8fb4c4'
-    if (house.variant !== 2) c.fillRect(p.x + w * 0.16, p.y - h * 0.08, w * 0.14, h * 0.16)
-    if (house.variant !== 1) c.fillRect(p.x - w * 0.32, p.y - h * 0.08, w * 0.12, h * 0.14)
-    c.fillStyle = house.roof
-    c.beginPath()
-    c.moveTo(p.x - w * 0.58, p.y - h * 0.18)
-    c.lineTo(p.x, p.y - h * 0.95)
-    c.lineTo(p.x + w * 0.58, p.y - h * 0.18)
-    c.closePath()
-    c.fill()
-    if (house.variant === 0 && grow > 0.8) {
-      c.fillStyle = '#d9c7a4'
-      c.fillRect(p.x + w * 0.18, p.y - h * 0.72, w * 0.08, h * 0.28)
-    }
-    if (grow < 1) {
-      c.strokeStyle = 'rgba(90,60,30,0.45)'
-      c.lineWidth = 1
-      c.strokeRect(p.x - w * 0.5, p.y - h * 0.7, w, h * 0.9)
-    }
-  }
-
-  function drawDuck(c, duck, now) {
-    const p = worldToScreen(duck.x, duck.y)
-    const bob = view.reduce ? 0 : Math.sin(now / 300 + duck.id) * 1
-    c.fillStyle = '#f4f1e8'
-    c.beginPath()
-    c.ellipse(p.x, p.y + bob, view.cell * 0.14, view.cell * 0.08, 0, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = '#3a3128'
-    c.beginPath()
-    c.arc(p.x + view.cell * 0.1, p.y - view.cell * 0.04 + bob, view.cell * 0.045, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = '#e09a2e'
-    c.fillRect(p.x + view.cell * 0.13, p.y - 1 + bob, view.cell * 0.06, 2)
-  }
-
-  function drawPerson(c, game, v, season, now) {
-    let x = v.x
-    let y = v.y
-    if (v.state === 'boat') {
-      const boat = game.objects.find((o) => o.type === 'boat' && Math.hypot(o.x + 0.5 - v.x, o.y + 0.5 - v.y) < 2.4)
-      if (boat) {
-        x = boat.x + 0.5
-        y = boat.y + 0.35
-      }
-    }
-    const p = worldToScreen(x, y)
-    const bob = v.moving && !view.reduce ? Math.sin(now / 140 + v.id) * view.cell * 0.05 : 0
-    const alpha = clamp(v.fade ?? 1, 0, 1)
-    c.save()
-    c.globalAlpha = alpha
-    c.fillStyle = 'rgba(50,40,20,0.18)'
-    c.beginPath()
-    c.ellipse(p.x, p.y + 2, view.cell * 0.16, view.cell * 0.06, 0, 0, Math.PI * 2)
-    c.fill()
-    const h = view.cell * 0.98
-    c.strokeStyle = '#3a3128'
-    c.lineWidth = 1.4
-    c.beginPath()
-    c.moveTo(p.x - 2, p.y - h * 0.15 + bob)
-    c.lineTo(p.x - 3, p.y + bob)
-    c.moveTo(p.x + 2, p.y - h * 0.15 + bob)
-    c.lineTo(p.x + 3, p.y + bob)
-    c.stroke()
-    c.fillStyle = v.shirt
-    roundRect(c, p.x - view.cell * 0.09, p.y - h * 0.52 + bob, view.cell * 0.18, h * 0.32, 3)
-    c.fill()
-    c.fillStyle = '#f0c7a4'
-    c.beginPath()
-    c.arc(p.x, p.y - h * 0.62 + bob, view.cell * 0.09, 0, Math.PI * 2)
-    c.fill()
-    c.fillStyle = v.hair
-    c.beginPath()
-    c.arc(p.x, p.y - h * 0.68 + bob, view.cell * 0.09, Math.PI, 0)
-    c.fill()
-    if (season === 3) {
-      c.strokeStyle = '#c4543c'
-      c.lineWidth = 2
-      c.beginPath()
-      c.moveTo(p.x - 3, p.y - h * 0.48 + bob)
-      c.lineTo(p.x + 3, p.y - h * 0.48 + bob)
-      c.stroke()
-    }
-    c.restore()
-  }
-
-  function drawGrade(game, tod, season) {
-    const night = nightAlpha(tod)
-    if (night > 0.02) {
-      ctx.fillStyle = `rgba(18, 32, 58, ${night})`
-      ctx.fillRect(0, 0, view.cssW, view.cssH)
-    }
-    let warm = 0
-    if (tod > 0.05 && tod < 0.16) warm = (1 - Math.abs(tod - 0.1) / 0.08) * 0.16
-    if (tod > 0.55 && tod < 0.76) warm = (1 - Math.abs(tod - 0.66) / 0.12) * 0.2
-    if (warm > 0.02) {
-      ctx.fillStyle = `rgba(255, 150, 80, ${warm})`
-      ctx.fillRect(0, 0, view.cssW, view.cssH)
-    }
-    if (season === 3 && night < 0.2) {
-      ctx.fillStyle = 'rgba(220, 230, 240, 0.08)'
-      ctx.fillRect(0, 0, view.cssW, view.cssH)
-    }
-  }
-
-  function drawLights(game, tod) {
-    const night = nightAlpha(tod)
-    if (night < 0.08) return
-    ctx.save()
-    ctx.globalCompositeOperation = 'lighter'
-    for (const obj of game.objects) {
-      if (obj.type !== 'lantern') continue
-      const p = worldToScreen(obj.x + 0.5, obj.y + 0.2)
-      const g = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, view.cell * 2.6)
-      g.addColorStop(0, `rgba(255, 190, 90, ${0.45 * night * 2})`)
-      g.addColorStop(1, 'rgba(255, 170, 70, 0)')
-      ctx.fillStyle = g
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, view.cell * 2.6, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    for (const house of game.houses) {
-      if (house.progress < 1) continue
-      const p = worldToScreen(house.x + 1, house.y + 0.85)
-      const g = ctx.createRadialGradient(p.x, p.y, 2, p.x, p.y, view.cell * 1.8)
-      g.addColorStop(0, `rgba(255, 200, 110, ${0.35 * Math.min(1, night * 2)})`)
-      g.addColorStop(1, 'rgba(255, 180, 80, 0)')
-      ctx.fillStyle = g
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, view.cell * 1.8, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.restore()
-  }
-
-  function drawParticles(dt, now) {
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i]
-      p.life += dt
-      if (p.life > p.max) {
-        particles.splice(i, 1)
-        continue
-      }
-      if (p.kind === 'fly') {
-        p.x += Math.sin(now / 300 + p.life * 4) * dt * 0.4
-        p.y += Math.cos(now / 280 + p.x) * dt * 0.3
-      } else if (p.kind === 'leaf' || p.kind === 'petal') {
-        p.x += p.vx * dt + Math.sin(now / 400 + p.y) * dt * 0.3
-        p.y += p.vy * dt
-      } else if (p.kind === 'snow') {
-        p.x += p.vx * dt
-        p.y += p.vy * dt
-      } else {
-        p.x += p.vx * dt
-        p.y += p.vy * dt
-        p.vy += dt * 0.6
-      }
-      const s = worldToScreen(p.x, p.y)
-      const fade = 1 - p.life / p.max
-      ctx.globalAlpha = Math.max(0, fade)
-      ctx.fillStyle = css(p.color)
-      ctx.beginPath()
-      ctx.arc(s.x, s.y, p.size, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.globalAlpha = 1
-    }
-  }
-
-  function drawOverlay(game, ui, now) {
-    if (ui.selection) {
-      let x = 0
-      let y = 0
-      let r = view.cell * 0.6
-      if (ui.selection.kind === 'villager') {
-        const v = game.villagers.find((p) => p.id === ui.selection.id)
-        if (v) {
-          x = v.x
-          y = v.y
-          r = view.cell * 0.55
-        }
-      } else {
-        const h = game.houses.find((p) => p.id === ui.selection.id)
-        if (h) {
-          x = h.x + 1
-          y = h.y + 1
-          r = view.cell * 1.1
-        }
-      }
-      const p = worldToScreen(x, y)
-      ctx.strokeStyle = 'rgba(255, 244, 220, 0.9)'
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
-      ctx.stroke()
-    }
-    if (ui.ghost) {
-      const p = worldToScreen(ui.ghost.x + 0.5, ui.ghost.y + 0.5)
-      ctx.fillStyle = ui.ghost.ok ? 'rgba(120, 170, 90, 0.35)' : 'rgba(180, 70, 50, 0.3)'
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, view.cell * 0.42, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    if (!game.didDig) {
-      const p = worldToScreen(game.spring.x + 0.5, game.spring.y + 0.5)
-      const pulse = view.reduce ? 0.5 : 0.35 + Math.sin(now / 280) * 0.15
-      ctx.strokeStyle = `rgba(255,255,255,${0.4 + pulse})`
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      ctx.arc(p.x, p.y, view.cell * (0.7 + pulse), 0, Math.PI * 2)
-      ctx.stroke()
-      const travel = view.reduce ? 0.4 : (Math.sin(now / 600) * 0.5 + 0.5)
-      const tip = worldToScreen(game.spring.x + 0.5, game.spring.y + 1.2 + travel * 3)
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)'
-      ctx.lineCap = 'round'
-      ctx.beginPath()
-      ctx.moveTo(p.x, p.y + view.cell * 0.4)
-      ctx.lineTo(tip.x, tip.y)
-      ctx.stroke()
-      ctx.fillStyle = 'rgba(255,255,255,0.9)'
-      ctx.beginPath()
-      ctx.arc(tip.x, tip.y, view.cell * 0.12, 0, Math.PI * 2)
-      ctx.fill()
-    }
-  }
-
-  function vignette() {
-    const g = ctx.createRadialGradient(view.cssW / 2, view.cssH / 2, view.cssW * 0.3, view.cssW / 2, view.cssH / 2, view.cssW * 0.78)
-    g.addColorStop(0, 'rgba(0,0,0,0)')
-    g.addColorStop(1, 'rgba(40, 24, 10, 0.1)')
-    ctx.fillStyle = g
-    ctx.fillRect(0, 0, view.cssW, view.cssH)
-  }
-
-  return { resize, draw, screenToWorld, worldToScreen, zoomBy, panBy, resetZoom, burst, view }
+  return { render, resize, pick, setBrush, panBy, zoomBy, camera }
 }
 
-function nightAlpha(t) {
-  if (t >= 0.14 && t < 0.58) return 0
-  if (t >= 0.58 && t < 0.74) return ((t - 0.58) / 0.16) * 0.34
-  if (t >= 0.74) return 0.34
-  if (t < 0.05) return 0.32
-  return 0.32 * (1 - (t - 0.05) / 0.09)
+function worldCell(x, z) {
+  const ix = clamp(Math.round(x / CELL), 0, N - 1)
+  const iz = clamp(Math.round(z / CELL), 0, N - 1)
+  return iz * N + ix
 }
 
-function asleepInside(game, v) {
-  if (v.state !== 'sleep') return false
-  const house = game.houses.find((h) => h.id === v.houseId)
-  if (!house) return false
-  return Math.hypot(v.x - (house.x + 1), v.y - (house.y + 1)) < 1.45
+function skirtGeometry(world) {
+  const positions = []
+  const colors = []
+  const cTop = new THREE.Color('#9a90a4')
+  const cBot = new THREE.Color('#6e647c')
+  const edge = []
+  for (let x = 0; x < N; x++) edge.push([x, 0])
+  for (let z = 1; z < N; z++) edge.push([N - 1, z])
+  for (let x = N - 2; x >= 0; x--) edge.push([x, N - 1])
+  for (let z = N - 2; z >= 1; z--) edge.push([0, z])
+  for (let i = 0; i < edge.length; i++) {
+    const [x, z] = edge[i]
+    const [x2, z2] = edge[(i + 1) % edge.length]
+    const y1 = world.h[z * N + x]
+    const y2 = world.h[z2 * N + x2]
+    const ax = x * CELL
+    const az = z * CELL
+    const bx = x2 * CELL
+    const bz = z2 * CELL
+    positions.push(ax, y1, az, bx, y2, bz, ax, y1 - 5.5, az, bx, y2, bz, bx, y2 - 5.5, bz, ax, y1 - 5.5, az)
+    for (let k = 0; k < 3; k++) colors.push(cTop.r, cTop.g, cTop.b)
+    for (let k = 0; k < 3; k++) colors.push(cBot.r, cBot.g, cBot.b)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+  geo.computeVertexNormals()
+  return geo
 }
 
-function roundRect(ctx, x, y, w, h, r) {
-  const radius = Math.min(r, w / 2, h / 2)
-  ctx.beginPath()
-  ctx.moveTo(x + radius, y)
-  ctx.arcTo(x + w, y, x + w, y + h, radius)
-  ctx.arcTo(x + w, y + h, x, y + h, radius)
-  ctx.arcTo(x, y + h, x, y, radius)
-  ctx.arcTo(x, y, x + w, y, radius)
-  ctx.closePath()
+function buildSkirt() {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide })
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat)
+  mesh.receiveShadow = true
+  return mesh
 }
 
-export function skyColor(phase, season) {
-  if (phase === 'night') return '#1c2836'
-  if (phase === 'dusk') return '#d89a72'
-  if (phase === 'dawn') return '#e7b094'
-  if (season === 3) return '#d5d3c6'
-  return '#6e8f54'
+function buildHouse() {
+  const g = new THREE.Group()
+  const wall = new THREE.Mesh(
+    new THREE.BoxGeometry(1.55, 1.05, 1.25),
+    new THREE.MeshStandardMaterial({ color: '#f3e2c8', roughness: 0.86 })
+  )
+  wall.position.y = 0.62
+  wall.castShadow = wall.receiveShadow = true
+  const roof = roofMesh()
+  roof.position.y = 1.45
+  roof.castShadow = true
+  const chimney = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.48, 0.22),
+    new THREE.MeshStandardMaterial({ color: '#c9bfb4', roughness: 0.8 })
+  )
+  chimney.position.set(0.38, 1.55, -0.15)
+  chimney.castShadow = true
+  const door = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.48, 0.06),
+    new THREE.MeshStandardMaterial({ color: '#6d4630', roughness: 0.7 })
+  )
+  door.position.set(0, 0.38, 0.64)
+  const windowMat = new THREE.MeshStandardMaterial({ color: '#f7e2b0', emissive: '#ffb15e', emissiveIntensity: 0.05, roughness: 0.4 })
+  const winA = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.06), windowMat)
+  winA.position.set(-0.38, 0.72, 0.64)
+  winA.userData.window = true
+  const winB = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.06), windowMat.clone())
+  winB.position.set(0.42, 0.78, -0.64)
+  winB.userData.window = true
+  const smoke = new THREE.Group()
+  smoke.name = 'smoke'
+  for (let i = 0; i < 3; i++) {
+    const puff = new THREE.Mesh(
+      new THREE.SphereGeometry(0.18, 6, 5),
+      new THREE.MeshBasicMaterial({ color: '#f4f1ea', transparent: true, opacity: 0.3, depthWrite: false })
+    )
+    puff.position.set(0.38, 1.9, -0.15)
+    smoke.add(puff)
+  }
+  g.add(wall, roof, chimney, door, winA, winB, smoke)
+  return g
+}
+
+function roofMesh() {
+  const roof = new THREE.Mesh(
+    new THREE.ConeGeometry(1.2, 0.85, 4),
+    new THREE.MeshStandardMaterial({ color: '#c4453a', roughness: 0.68 })
+  )
+  roof.rotation.y = Math.PI / 4
+  roof.castShadow = true
+  return roof
+}
+
+function buildPerson(id) {
+  const g = new THREE.Group()
+  const shirt = new THREE.Color().setHSL((id * 0.17) % 1, 0.45, 0.45)
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.28, 2, 6), new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.7 }))
+  body.position.y = 0.38
+  body.castShadow = true
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshStandardMaterial({ color: '#f0c7a4', roughness: 0.6 }))
+  head.position.y = 0.68
+  head.castShadow = true
+  g.add(body, head)
+  return g
+}
+
+function buildSheep() {
+  const g = new THREE.Group()
+  const wool = new THREE.Mesh(new THREE.IcosahedronGeometry(0.28, 1), new THREE.MeshStandardMaterial({ color: '#f7f4ee', roughness: 0.9 }))
+  wool.position.y = 0.32
+  wool.castShadow = true
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshStandardMaterial({ color: '#2a241f', roughness: 0.6 }))
+  face.position.set(0, 0.36, 0.22)
+  g.add(wool, face)
+  return g
+}
+
+function buildBridge(len) {
+  const g = new THREE.Group()
+  const wood = new THREE.MeshStandardMaterial({ color: '#a56b3c', roughness: 0.8 })
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, Math.max(1.1, len)), wood)
+  deck.position.y = 0.28
+  deck.castShadow = true
+  const arch = new THREE.Mesh(new THREE.TorusGeometry(Math.max(0.45, len * 0.34), 0.05, 6, 10, Math.PI), wood)
+  arch.rotation.z = Math.PI
+  arch.rotation.y = Math.PI / 2
+  arch.position.y = 0.05
+  g.add(deck, arch)
+  return g
+}
+
+function buildMill() {
+  const g = new THREE.Group()
+  const base = new THREE.Mesh(
+    new THREE.BoxGeometry(1.3, 1.1, 1.15),
+    new THREE.MeshStandardMaterial({ color: '#e7d7c0', roughness: 0.85 })
+  )
+  base.position.y = 0.7
+  base.castShadow = true
+  const roof = roofMesh()
+  roof.position.y = 1.25
+  roof.scale.setScalar(0.85)
+  const wheel = new THREE.Mesh(
+    new THREE.TorusGeometry(0.42, 0.05, 6, 14),
+    new THREE.MeshStandardMaterial({ color: '#8a5a32', roughness: 0.6 })
+  )
+  wheel.name = 'wheel'
+  wheel.position.set(0.95, 0.55, 0)
+  const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.7, 0.08), wheel.material)
+  wheel.add(paddle)
+  g.add(base, roof, wheel)
+  return g
 }

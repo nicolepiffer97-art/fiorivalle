@@ -1,20 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { hydrate, serialize } from '../src/save.js'
-import { createValley, idx, paintSegment, step } from '../src/sim.js'
+import { CELL, applyBrush, createWorld } from '../src/sim.js'
 
-test('il salvataggio ricostruisce ruscello e crescita', () => {
-  const game = createValley(15)
-  paintSegment(game, game.spring.x + 0.5, game.spring.y + 0.5, game.spring.x + 0.5, game.spring.y + 12.5, 'dig')
-  for (let i = 0; i < 20; i++) step(game, 0.05)
-  game.goals.ruscello = true
-  game.didDig = true
-  const data = serialize(game, true)
+test('il salvataggio ricostruisce il rilievo scavato', () => {
+  const world = createWorld(12)
+  const spring = world.springs[0]
+  applyBrush(world, spring.ix * CELL, (spring.iz + 6) * CELL, 'dig', 1.4, 1.2, 0.2)
+  const data = serialize(world)
   const copy = hydrate(data)
-  const i = idx(game.spring.x, game.spring.y + 6)
-  assert.ok(Math.abs(copy.elev[i] - game.elev[i]) < 0.002)
-  assert.equal(copy.seed, game.seed)
-  assert.equal(copy.didDig, true)
-  assert.equal(copy.goals.ruscello, true)
-  assert.equal(copy.spring.x, game.spring.x)
+  const i = (spring.iz + 6) * world.h.length / world.h.length
+  const index = (spring.iz + 6) * 64 + spring.ix
+  assert.ok(Math.abs(copy.h[index] - world.h[index]) < 0.02)
+  assert.equal(copy.seed, world.seed)
+  assert.equal(copy.springs[0].ix, spring.ix)
+  void i
 })
