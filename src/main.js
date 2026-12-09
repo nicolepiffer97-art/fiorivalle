@@ -457,8 +457,9 @@ window.addEventListener('pagehide', () => writeSave(game, audio.enabled))
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    const url = new URL('sw.js', document.baseURI)
-    navigator.serviceWorker.register(url.href).catch(() => {})
+    const scopeUrl = new URL(import.meta.env.BASE_URL, window.location.href)
+    const swUrl = new URL('sw.js', scopeUrl)
+    navigator.serviceWorker.register(swUrl.href, { scope: scopeUrl.href }).catch(() => {})
   })
 }
 

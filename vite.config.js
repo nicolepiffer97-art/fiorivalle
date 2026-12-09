@@ -1,4 +1,18 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
+
+function siteBase() {
+  const raw = process.env.VITE_BASE || './'
+  if (raw === '.' || raw === './') return './'
+  return raw.endsWith('/') ? raw : `${raw}/`
+}
+
+function assetUrl(base, file) {
+  const clean = String(file).replace(/^\.\//, '')
+  if (base.startsWith('/')) return `${base}${clean}`
+  return clean ? `./${clean}` : './'
+}
 
 const SW_BODY = `
 self.addEventListener('install', (event) => {
@@ -20,10 +34,10 @@ self.addEventListener('fetch', (event) => {
       fetch(req)
         .then((res) => {
           const copy = res.clone()
-          caches.open(CACHE).then((cache) => cache.put('./index.html', copy))
+          caches.open(CACHE).then((cache) => cache.put(INDEX, copy))
           return res
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => caches.match(INDEX))
     )
     return
   }
@@ -38,23 +52,38 @@ self.addEventListener('fetch', (event) => {
 `
 
 function pwa() {
+  const base = siteBase()
   return {
     name: 'fiorivalle-pwa',
     apply: 'build',
     generateBundle(_options, bundle) {
-      const assets = ['./', './index.html', './manifest.webmanifest', './favicon.svg', './icon-192.png', './icon-512.png']
+      const assets = ['', 'index.html', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png'].map((file) => assetUrl(base, file))
       for (const file of Object.keys(bundle)) {
         if (file === 'sw.js' || file.endsWith('.map')) continue
-        assets.push(`./${file}`)
+        assets.push(assetUrl(base, file))
       }
-      const source = `const CACHE = 'fiorivalle-${Date.now().toString(36)}';\nconst ASSETS = ${JSON.stringify(assets)};\n${SW_BODY}`
+      const indexUrl = assetUrl(base, 'index.html')
+      const source = `const CACHE = 'fiorivalle-${Date.now().toString(36)}';\nconst INDEX = ${JSON.stringify(indexUrl)};\nconst ASSETS = ${JSON.stringify(assets)};\n${SW_BODY}`
       this.emitFile({ type: 'asset', fileName: 'sw.js', source })
+    },
+    closeBundle() {
+      if (!base.startsWith('/')) return
+      const file = resolve('dist', 'manifest.webmanifest')
+      const manifest = JSON.parse(readFileSync(file, 'utf8'))
+      manifest.id = base
+      manifest.start_url = base
+      manifest.scope = base
+      manifest.icons = (manifest.icons || []).map((icon) => ({
+        ...icon,
+        src: assetUrl(base, icon.src)
+      }))
+      writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
     }
   }
 }
 
 export default defineConfig({
-  base: process.env.VITE_BASE || './',
+  base: siteBase(),
   plugins: [pwa()],
   server: { host: true, port: 5173 },
   build: { target: 'es2020', sourcemap: false }
