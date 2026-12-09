@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { CELL, N, SIZE, isNight, timeOfDay } from './sim.js'
+import { CELL, N, SIZE, nightAmount, timeOfDay } from './sim.js'
 import { hash2 } from './rng.js'
 
 const SAND = new THREE.Color('#dcb274')
@@ -433,7 +433,7 @@ export function createRenderer(canvas) {
   }
 
   function syncHouses(world, time) {
-    const night = isNight(world)
+    const night = nightAmount(world)
     const alive = new Set()
     for (const house of world.houses) {
       if (!house.alive) continue
@@ -451,7 +451,7 @@ export function createRenderer(canvas) {
       group.rotation.y = house.yaw
       group.scale.setScalar(Math.max(0.05, s))
       group.traverse((obj) => {
-        if (obj.userData.window) obj.material.emissiveIntensity = night ? 1.4 : 0.05
+        if (obj.userData.window) obj.material.emissiveIntensity = 0.08 + night * 2.4
       })
       const smoke = group.getObjectByName('smoke')
       if (smoke) {
@@ -603,20 +603,23 @@ export function createRenderer(canvas) {
 
   function applyAtmosphere(world) {
     const tod = timeOfDay(world)
-    const elev = Math.sin(clamp((tod - 0.12) / 0.7, 0, 1) * Math.PI)
-    const golden = smoothstep(1 - Math.abs(tod - 0.7) / 0.12)
-    const night = isNight(world) ? 1 : 0
-    sun.intensity = 0.12 + elev * 1.35
-    sun.color.set(golden > 0.35 ? '#ffc48a' : '#ffe6c2')
-    sun.position.set(SIZE / 2 - 22, 8 + elev * 14, SIZE / 2 + 10)
-    hemi.intensity = 0.28 + (1 - night) * 0.32
-    hemi.color.set(night ? '#24324e' : '#fff1d6')
-    hemi.groundColor.set(night ? '#1d283c' : '#2a7480')
-    const fogColor = night ? new THREE.Color('#2a3548') : SKY
+    const elev = Math.sin(clamp((tod - 0.1) / 0.76, 0, 1) * Math.PI)
+    const golden = smoothstep(1 - Math.abs(tod - 0.72) / 0.1)
+    const night = nightAmount(world)
+    const daySun = 0.35 + elev * 1.25
+    sun.intensity = daySun * (1 - night) + 0.95 * night
+    sun.color.copy(new THREE.Color('#ffe6c2')).lerp(new THREE.Color('#d7e4ff'), night)
+    if (golden > 0.2 && night < 0.3) sun.color.lerp(new THREE.Color('#ffc48a'), golden * (1 - night))
+    const dayHeight = 8 + elev * 14
+    sun.position.set(SIZE / 2 - 22, dayHeight * (1 - night) + 18 * night, SIZE / 2 + 10)
+    hemi.intensity = 0.48 * (1 - night) + 0.95 * night
+    hemi.color.copy(new THREE.Color('#fff1d6')).lerp(new THREE.Color('#d5e6ff'), night)
+    hemi.groundColor.copy(new THREE.Color('#2a7480')).lerp(new THREE.Color('#8eb4c4'), night)
+    const fogColor = SKY.clone().lerp(new THREE.Color('#d5e2f2'), night)
     scene.background.copy(fogColor)
     scene.fog.color.copy(fogColor)
-    scene.fog.density = night ? 0.006 : 0.0032
-    renderer.toneMappingExposure = night ? 0.78 : 1.02
+    scene.fog.density = 0.0032 + night * 0.0006
+    renderer.toneMappingExposure = 1.02 * (1 - night) + 0.9 * night
   }
 
   function render(world, time) {

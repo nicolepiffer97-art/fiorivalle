@@ -494,8 +494,7 @@ function checkHouses(world) {
 }
 
 function updatePeople(world, dt) {
-  const tod = (world.time % DAY) / DAY
-  const night = tod < 0.16 || tod > 0.78
+  const night = nightAmount(world) > 0.55
   for (const v of world.villagers) {
     const home = world.houses.find((h) => h.id === v.houseId && h.alive)
     if (!home) continue
@@ -791,9 +790,17 @@ export function progressOf(world) {
   return clamp(g * 0.55 + houses * 0.3 + trees * 0.25, 0, 1)
 }
 
+export function nightAmount(world) {
+  const t = timeOfDay(world)
+  if (t < 0.06) return 1
+  if (t < 0.11) return 1 - (t - 0.06) / 0.05
+  if (t < 0.86) return 0
+  if (t < 0.92) return (t - 0.86) / 0.06
+  return 1
+}
+
 export function isNight(world) {
-  const tod = (world.time % DAY) / DAY
-  return tod < 0.17 || tod > 0.8
+  return nightAmount(world) > 0.55
 }
 
 export function timeOfDay(world) {
