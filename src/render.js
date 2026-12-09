@@ -47,7 +47,7 @@ function smoothHash(x, z, salt) {
 function islandRim(sx, sz) {
   const u = (sx / (N - 1)) * 2 - 1
   const v = (sz / (N - 1)) * 2 - 1
-  const p = 3.05
+  const p = 2.25
   const base = Math.pow(Math.abs(u) ** p + Math.abs(v) ** p, 1 / p)
   return base + (smoothHash(sx * 0.17, sz * 0.17, 91) - 0.5) * 0.14 + (smoothHash(sx * 0.46, sz * 0.46, 17) - 0.5) * 0.05
 }
@@ -99,30 +99,48 @@ function softField(arr, sx, sz) {
 }
 
 function surfacePoint(arr, sx, sz) {
-  const rim = islandRim(sx, sz)
-  const edge = smoothstep((rim - 0.9) / 0.16)
   const cx = (N - 1) / 2
   const dx = sx - cx
   const dz = sz - cx
   const len = Math.hypot(dx, dz) || 1
-  const inset = edge * edge * 2.7
-  const ground = sampleGrid(arr, sx, sz)
+  let x = sx
+  let z = sz
+  const raw = islandRim(sx, sz)
+  if (raw > 0.975) {
+    let lo = len * 0.15
+    let hi = len
+    for (let k = 0; k < 8; k++) {
+      const mid = (lo + hi) * 0.5
+      const mx = cx + (dx / len) * mid
+      const mz = cx + (dz / len) * mid
+      if (islandRim(mx, mz) > 0.975) hi = mid
+      else lo = mid
+    }
+    x = cx + (dx / len) * lo
+    z = cx + (dz / len) * lo
+  }
+  const edge = smoothstep((raw - 0.82) / 0.18)
+  const ground = sampleGrid(arr, x, z) * 0.34
+    + sampleGrid(arr, x + 0.9, z) * 0.165
+    + sampleGrid(arr, x - 0.9, z) * 0.165
+    + sampleGrid(arr, x, z + 0.9) * 0.165
+    + sampleGrid(arr, x, z - 0.9) * 0.165
   return {
-    x: sx * CELL - (dx / len) * inset,
-    y: ground * (1 - edge * 0.58) - edge * edge * 3.2,
-    z: sz * CELL - (dz / len) * inset,
+    x: x * CELL,
+    y: ground * (1 - edge * 0.08) - edge * edge * 1.15,
+    z: z * CELL,
     edge,
-    rim,
+    rim: raw,
     ground
   }
 }
 
 const PALETTES = {
-  oasis: ['#e8c27a', '#f6d48a', '#c99662', '#7ed14e', '#3d9a36', '#d7ef7a', '#f7d4c6', '#b7a4b4'],
-  desert: ['#efc56a', '#f8dc8c', '#d2a15c', '#b5d15a', '#6a9a3c', '#e7ef8a', '#f6d2b4', '#c4b0bc'],
-  autumn: ['#e6b56e', '#f2cb86', '#c48a52', '#c6a24a', '#6f8f34', '#e7c15a', '#f3c7ae', '#b7a0ae'],
-  marsh: ['#cbb78a', '#dcc898', '#a89068', '#6aaa48', '#2f6e3a', '#b7d46a', '#f0d5c4', '#a898aa'],
-  snow: ['#e6eef4', '#f7f9fc', '#c5d0da', '#a9cba4', '#5d8f68', '#d5e6c8', '#f4e6ee', '#c8bdd0']
+  oasis: ['#f0c97a', '#f6dc9a', '#e2b86a', '#3eae38', '#2f8c30', '#7ed24e', '#f7c2aa', '#a99bb0'],
+  desert: ['#e2b86a', '#f2d49a', '#d9a85a', '#8fbe4a', '#5a9438', '#c6de78', '#f6c7b0', '#c4b4a4'],
+  autumn: ['#e0b56a', '#f0cc8a', '#d4a25a', '#c6a24a', '#6f8f34', '#e7c15a', '#f3c2a8', '#a99bb0'],
+  marsh: ['#d7c48a', '#e6d4a0', '#c9b07a', '#3ea33a', '#2c7a34', '#8ed45a', '#f4d0bc', '#a99bb0'],
+  snow: ['#e6eef4', '#f7f9fc', '#c5d0da', '#a9cba4', '#5d8f68', '#d5e6c8', '#f4e6ee', '#b7adc4']
 }
 
 function pixelRatio() {
@@ -142,7 +160,33 @@ export function createRenderer(canvas) {
   const scene = new THREE.Scene()
   const sky = new THREE.Color('#f7d4c6')
   scene.background = sky
-  scene.fog = new THREE.FogExp2('#f7d4c6', 0.00105)
+  scene.fog = new THREE.FogExp2('#f6cbb6', 0.00085)
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uTop: { value: new THREE.Color('#f8efe4') },
+      uHorizon: { value: new THREE.Color('#f8b89a') },
+      uNight: { value: 0 }
+    },
+    vertexShader: `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      varying vec3 vDir;
+      uniform vec3 uTop;
+      uniform vec3 uHorizon;
+      uniform float uNight;
+      void main() {
+        float h = clamp(normalize(vDir).y * 0.55 + 0.35, 0.0, 1.0);
+        vec3 day = mix(uHorizon, uTop, smoothstep(0.05, 0.82, h));
+        vec3 night = mix(vec3(0.80, 0.86, 0.94), vec3(0.66, 0.76, 0.90), h);
+        gl_FragColor = vec4(mix(day, night, uNight), 1.0);
+      }
+    `
+  })
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(220, 28, 18), skyMat)
+  skyDome.position.set(SIZE / 2, -4, SIZE / 2)
+  skyDome.frustumCulled = false
+  scene.add(skyDome)
 
   const camera = new THREE.PerspectiveCamera(42, 1, 0.15, 520)
   const target = new THREE.Vector3(SIZE / 2, 1.2, SIZE / 2)
@@ -244,8 +288,8 @@ export function createRenderer(canvas) {
         float ripple2 = sin(along * 3.4 - uTime * 2.1);
         col += vec3(0.82, 0.97, 0.95) * smoothstep(0.45, 1.0, ripple) * 0.16;
         col += vec3(1.0) * smoothstep(0.72, 1.0, ripple2) * 0.1;
-        float foam = smoothstep(0.2, 0.85, vFoam);
-        foam += smoothstep(0.86, 1.0, sin(along * 3.1 - uTime * 2.2)) * (1.0 - t) * 0.75;
+        float foam = smoothstep(0.05, 0.72, vFoam);
+        foam += smoothstep(0.55, 1.0, sin(along * 2.6 - uTime * 1.7)) * (0.35 + (1.0 - t) * 0.65);
         col = mix(col, vec3(0.97, 0.99, 0.98), clamp(foam, 0.0, 1.0) * 0.86);
         float alpha = mix(0.2, 0.58, t) * edge;
         alpha = max(alpha, foam * 0.42 * edge);
@@ -265,7 +309,7 @@ export function createRenderer(canvas) {
   scene.add(skirt)
 
   const rockGeo = new THREE.DodecahedronGeometry(0.42, 0)
-  const rockMat = new THREE.MeshStandardMaterial({ color: '#b7a8bc', roughness: 0.9 })
+  const rockMat = new THREE.MeshStandardMaterial({ color: '#e6d2b0', roughness: 0.94 })
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 110)
   rocks.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(110 * 3), 3)
   rocks.castShadow = true
@@ -274,7 +318,7 @@ export function createRenderer(canvas) {
   scene.add(rocks)
 
   const trunkGeo = new THREE.CylinderGeometry(0.12, 0.2, 1.15, 7)
-  const canopyGeo = new THREE.IcosahedronGeometry(0.62, 1)
+  const canopyGeo = new THREE.SphereGeometry(0.58, 12, 9)
   const bushGeo = new THREE.IcosahedronGeometry(0.38, 1)
   const reedGeo = new THREE.ConeGeometry(0.07, 0.72, 5)
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#6b4630', roughness: 1 })
@@ -308,8 +352,14 @@ export function createRenderer(canvas) {
   flowers.count = 0
   scene.add(flowers)
 
-  const sproutGeo = new THREE.ConeGeometry(0.08, 0.28, 5)
-  const sproutMat = new THREE.MeshBasicMaterial({ color: '#e4f08a' })
+  const sproutGeo = new THREE.SphereGeometry(0.07, 6, 5)
+  const sproutMat = new THREE.MeshBasicMaterial({
+    color: '#fff4c4',
+    transparent: true,
+    opacity: 0.7,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  })
   const sproutMesh = new THREE.InstancedMesh(sproutGeo, sproutMat, 24)
   sproutMesh.count = 0
   sproutMesh.castShadow = false
@@ -464,8 +514,8 @@ export function createRenderer(canvas) {
         const blot = smoothHash(sx * 0.15, sz * 0.15, 4)
         const fine = smoothHash(sx * 0.42, sz * 0.42, 8)
         color.copy(pal.sand)
-        color.lerp(pal.sandLit, blot * 0.62)
-        color.lerp(pal.sandShade, (1 - blot) * 0.16 + slope * 0.22)
+        color.lerp(pal.sandLit, blot * 0.45)
+        color.lerp(pal.sandShade, (1 - blot) * 0.12 + slope * 0.05)
         const g = softField(world.green, sx, sz)
         const moisture = softField(world.moisture, sx, sz)
         if (moisture > 0.18 && g < 0.55) color.lerp(pal.wet, smoothstep((moisture - 0.18) / 0.55) * (1 - g) * 0.55)
@@ -473,8 +523,8 @@ export function createRenderer(canvas) {
         if (gt > 0) {
           grassTint.copy(pal.grassLit)
           grassTint.lerp(pal.grass, 0.35 + fine * 0.4)
-          grassTint.lerp(pal.grassDeep, smoothstep(g) * 0.7)
-          color.lerp(grassTint, gt)
+          grassTint.lerp(pal.grassDeep, smoothstep(g) * 0.55)
+          color.lerp(grassTint, Math.min(1, gt * 1.05))
         }
         if (pt.edge > 0.28) color.lerp(pal.rock, smoothstep((pt.edge - 0.28) / 0.5))
         else if (slope > 0.42) color.lerp(pal.rock, smoothstep((slope - 0.42) / 0.5) * 0.8)
@@ -511,8 +561,8 @@ export function createRenderer(canvas) {
           sampleGrid(world.w, sx, sz - 0.9)
         )
         const speed = Math.hypot(sampleGrid(world.flowx, sx, sz), sampleGrid(world.flowz, sx, sz))
-        const shore = d > 0.008 && around < 0.05 ? smoothstep(1 - around / 0.05) : 0
-        foam.setX(i, Math.max(shore, smoothstep((speed - 0.05) / 0.22) * 0.75))
+        const shore = d > 0.004 && around < 0.1 ? smoothstep(1 - around / 0.1) : 0
+        foam.setX(i, Math.max(shore * 0.95, smoothstep((speed - 0.04) / 0.2) * 0.8))
         flow.setXY(i, sampleGrid(world.flowx, sx, sz), sampleGrid(world.flowz, sx, sz))
       }
     }
@@ -528,18 +578,18 @@ export function createRenderer(canvas) {
     let n = 0
     for (let z = 1; z < N - 1 && n < 78; z++) {
       for (let x = 1; x < N - 1 && n < 78; x++) {
-        if (hash2(x, z, world.seed + 9) < 0.993) continue
+        if (hash2(x, z, world.seed + 9) < 0.997) continue
         const d = Math.hypot(x - N / 2, z - N / 2) * CELL
-        if (d < 5.5 || d > 13.2) continue
-        if (world.green[z * N + x] > 0.28 || world.w[z * N + x] > 0.03) continue
-        const s = 0.28 + hash2(x, z, 2) * 0.4
+        if (d < 6 || d > 13) continue
+        if (world.green[z * N + x] > 0.22 || world.w[z * N + x] > 0.03) continue
+        const s = 0.12 + hash2(x, z, 2) * 0.16
         const pt = surfacePoint(world.h, x, z)
         dummy.position.set(pt.x, pt.y + s * 0.18, pt.z)
         dummy.rotation.set(hash2(x, z, 4) * 0.6, hash2(x, z, 5) * 6, 0)
         dummy.scale.setScalar(s)
         dummy.updateMatrix()
         rocks.setMatrixAt(n, dummy.matrix)
-        color.copy(pal.rock).lerp(new THREE.Color('#efe6f0'), 0.35 + hash2(x, z, 6) * 0.4)
+        color.set('#e8d4b2').lerp(new THREE.Color('#f4e6cc'), hash2(x, z, 6))
         rocks.setColorAt(n, color)
         n++
       }
@@ -566,7 +616,7 @@ export function createRenderer(canvas) {
         dummy.updateMatrix()
         reeds.setMatrixAt(reedN++, dummy.matrix)
       } else if (plant.kind === 'bush' && bushN < 200) {
-        const S = pop * 1.85
+        const S = pop * 0.72
         dummy.position.set(pt.x, pt.y + 0.32 * S, pt.z)
         dummy.rotation.set(0, plant.variant * 4, 0)
         dummy.scale.setScalar(S * (0.85 + plant.variant * 0.35))
@@ -574,25 +624,28 @@ export function createRenderer(canvas) {
         bushes.setMatrixAt(bushN, dummy.matrix)
         bushN++
       } else if (plant.kind === 'tree' && trees < 90) {
-        const S = pop * (snow ? 2.15 : 1.85)
+        const S = pop * (snow ? 2.05 : 1.95)
         dummy.position.set(pt.x, pt.y + 0.58 * S, pt.z)
         dummy.rotation.set(0, plant.variant * 6, sway * 0.2)
         dummy.scale.set(S * 0.85, S, S * 0.85)
         dummy.updateMatrix()
         trunks.setMatrixAt(trees, dummy.matrix)
-        const autumn = plant.variant
+        const autumnLevel = world.biome === 'autumn'
         const base = snow
-          ? '#3e6b45'
-          : autumn > 0.86 ? '#e24b3a' : autumn > 0.72 ? '#e2b03a' : autumn > 0.45 ? '#b6de62' : '#5eaf3e'
+          ? '#4f8f46'
+          : autumnLevel
+            ? (plant.variant > 0.62 ? '#e07a32' : '#e2b44a')
+            : (plant.variant > 0.5 ? '#7cc04a' : '#5fa83c')
         const puffs = snow
           ? [[0, 1.15, 0, 0.55], [0, 1.55, 0, 0.42], [0, 1.95, 0, 0.28], [0.02, 0.85, 0.02, 0.62]]
-          : [[0, 1.45, 0, 1.05], [0.55, 1.15, 0.18, 0.72], [-0.5, 1.08, -0.12, 0.68], [0.12, 1.85, -0.28, 0.58], [-0.18, 1.0, 0.48, 0.55], [0.28, 1.55, -0.4, 0.48], [-0.34, 1.62, 0.22, 0.42]]
+          : [[0, 1.35, 0, 1.02], [0.48, 1.12, 0.16, 0.7], [-0.46, 1.08, -0.1, 0.68], [0.08, 1.72, -0.18, 0.56], [-0.12, 0.98, 0.4, 0.52], [0.22, 1.48, -0.36, 0.46], [-0.28, 1.52, 0.18, 0.44]]
         puffs.forEach((puff, pi) => {
           const slot = trees * puffs.length + pi
           color.set(base)
-          if (!snow && pi >= 5) color.lerp(new THREE.Color('#6a568c'), 0.28)
-          else if (!snow && (pi === 3 || pi === 0)) color.lerp(new THREE.Color('#f3ee9a'), 0.28)
-          else if (!snow) color.lerp(new THREE.Color('#6a568c'), 0.06)
+          if (autumnLevel) color.lerp(new THREE.Color(plant.variant > 0.8 ? '#c44832' : '#f0d36a'), pi === 0 ? 0.2 : 0.05)
+          else if (!snow && pi >= 5) color.lerp(new THREE.Color('#7d86c4'), 0.42)
+          else if (!snow && (pi === 0 || pi === 3)) color.lerp(new THREE.Color('#a8d65a'), 0.55)
+          else if (!snow) color.lerp(new THREE.Color('#6f9ed0'), 0.08)
           canopies.setColorAt(slot, color)
           dummy.position.set(pt.x + puff[0] * S + sway, pt.y + puff[1] * S, pt.z + puff[2] * S)
           dummy.rotation.set(0, plant.variant * 4 + pi, 0)
@@ -614,29 +667,8 @@ export function createRenderer(canvas) {
     reeds.instanceMatrix.needsUpdate = true
   }
 
-  function syncFlowers(world) {
-    let n = 0
-    if (world.biome === 'snow') {
-      flowers.count = 0
-      return
-    }
-    for (let z = 2; z < N - 2 && n < 280; z += 2) {
-      for (let x = 2; x < N - 2 && n < 280; x += 2) {
-        const i = z * N + x
-        if (world.green[i] < 0.48 || world.w[i] > 0.03) continue
-        if (hash2(x, z, 33) < 0.55) continue
-        const pt = surfacePoint(world.h, x + (hash2(x, z, 34) - 0.5) * 0.8, z + (hash2(x, z, 35) - 0.5) * 0.8)
-        const s = 0.7 + hash2(x, z, 36) * 0.9
-        dummy.position.set(pt.x, pt.y + 0.1 * s, pt.z)
-        dummy.rotation.set(0, hash2(x, z, 37) * 6, 0)
-        dummy.scale.setScalar(s)
-        dummy.updateMatrix()
-        flowers.setMatrixAt(n, dummy.matrix)
-        n++
-      }
-    }
-    flowers.count = n
-    flowers.instanceMatrix.needsUpdate = true
+  function syncFlowers() {
+    flowers.count = 0
   }
 
   function syncSprouts(world, time) {
@@ -648,7 +680,7 @@ export function createRenderer(canvas) {
       const bob = 0.15 + Math.sin(time * 4 + i) * 0.05
       dummy.position.set(pt.x, pt.y + bob + sprout.k * 0.2, pt.z)
       dummy.rotation.set(0, time + i, 0)
-      dummy.scale.setScalar(0.45 + sprout.k * 1.4)
+      dummy.scale.setScalar(0.35 + sprout.k * 0.45)
       dummy.updateMatrix()
       sproutMesh.setMatrixAt(i, dummy.matrix)
     }
@@ -669,7 +701,7 @@ export function createRenderer(canvas) {
         houses.set(house.id, group)
       }
       const age = world.simTime - house.born
-      const s = (age < 0 ? 1 : popScale(Math.min(age, 1.1))) * 2.15
+      const s = (age < 0 ? 1 : popScale(Math.min(age, 1.1))) * 1.22
       const pt = surfacePoint(world.h, house.x / CELL, house.z / CELL)
       group.position.set(pt.x, pt.y, pt.z)
       group.rotation.y = house.yaw
@@ -894,10 +926,12 @@ export function createRenderer(canvas) {
     hemi.groundColor.copy(new THREE.Color('#7d9a62')).lerp(new THREE.Color('#9ec0cc'), night)
     fill.intensity = 0.3 * (1 - night) + 0.16 * night
     fill.color.copy(new THREE.Color('#9eb4e8')).lerp(new THREE.Color('#c9d8f2'), night)
-    const fogColor = pal.sky.clone().lerp(new THREE.Color('#d7e6f6'), night)
+    const fogColor = new THREE.Color('#f6cbb6').lerp(new THREE.Color('#d5e4f4'), night)
     scene.background.copy(fogColor)
     scene.fog.color.copy(fogColor)
-    scene.fog.density = 0.00095 + night * 0.00035
+    scene.fog.density = 0.0007 + night * 0.00025
+    skyMat.uniforms.uNight.value = night
+    skyMat.uniforms.uHorizon.value.copy(fogColor)
     renderer.toneMappingExposure = (1.05 + golden * 0.06) * (1 - night) + 0.94 * night
     bloom.strength = 0.16 + golden * 0.1 + night * 0.05
     skirt.material.emissiveIntensity = 0.14 + night * 0.08
@@ -1014,15 +1048,15 @@ export function createRenderer(canvas) {
     for (let L = 0; L < SKIRT_LAYERS; L++) {
       const t0 = L / SKIRT_LAYERS
       const t1 = (L + 1) / SKIRT_LAYERS
-      const inset0 = Math.pow(t0, 1.25) * 8.4
-      const inset1 = Math.pow(t1, 1.25) * 8.4
-      const drop0 = t0 * 7.6
-      const drop1 = t1 * 7.6
+      const inset0 = Math.pow(t0, 1.15) * 10.5
+      const inset1 = Math.pow(t1, 1.15) * 10.5
+      const drop0 = t0 * 6.4
+      const drop1 = t1 * 6.4
       for (let i = 0; i < SKIRT_SEGS; i++) {
         const p = ring[i]
         const q = ring[i + 1]
-        const j0 = (hash2(i, L, 12) - 0.5) * 0.7
-        const j1 = (hash2(i + 1, L, 12) - 0.5) * 0.7
+        const j0 = (hash2(i, L, 12) - 0.5) * 0.22
+        const j1 = (hash2(i + 1, L, 12) - 0.5) * 0.22
         const push = (pt, inset, extra) => {
           const dx = pt.x - mid
           const dz = pt.z - mid
@@ -1041,29 +1075,17 @@ export function createRenderer(canvas) {
         for (let k = 0; k < quad.length; k++) arr[v++] = quad[k]
       }
     }
-    const bottomY = -6.4
+    const tipY = -8.2
     for (let i = 0; i < SKIRT_SEGS; i++) {
-      const p = ring[i]
-      const q = ring[i + 1]
-      const t = 1
-      const inset = Math.pow(t, 1.25) * 8.4
-      const push = (pt) => {
-        const dx = pt.x - mid
-        const dz = pt.z - mid
-        const len = Math.hypot(dx, dz) || 1
-        return [pt.x - (dx / len) * inset, pt.z - (dz / len) * inset]
-      }
-      const A = push(p)
-      const B = push(q)
-      arr[v++] = A[0]
-      arr[v++] = bottomY
-      arr[v++] = A[1]
       arr[v++] = mid
-      arr[v++] = bottomY - 0.4
+      arr[v++] = tipY
       arr[v++] = mid
-      arr[v++] = B[0]
-      arr[v++] = bottomY
-      arr[v++] = B[1]
+      arr[v++] = mid
+      arr[v++] = tipY
+      arr[v++] = mid
+      arr[v++] = mid
+      arr[v++] = tipY
+      arr[v++] = mid
     }
     pos.needsUpdate = true
     skirt.geometry.computeVertexNormals()
@@ -1082,7 +1104,7 @@ const SKIRT_RING = new Array(SKIRT_SEGS + 1)
 function buildSkirt() {
   const positions = new Float32Array(SKIRT_VERTS * 3)
   const colors = new Float32Array(SKIRT_VERTS * 3)
-  const bands = ['#f4e6d4', '#c9b4c4', '#8d8298', '#d9c8da', '#746c80', '#b7a6ba', '#8f8698'].map((hex) => new THREE.Color(hex))
+  const bands = ['#d9c8d4', '#a99bb0', '#8d809c', '#b7a8bc', '#7d7090', '#a394aa', '#8a7c96'].map((hex) => new THREE.Color(hex))
   let v = 0
   for (let L = 0; L < SKIRT_LAYERS; L++) {
     const c0 = bands[L]
@@ -1119,13 +1141,13 @@ function buildSkirt() {
   })
   const mesh = new THREE.Mesh(geo, mat)
   mesh.receiveShadow = true
-  mesh.castShadow = true
+  mesh.castShadow = false
   return mesh
 }
 
 function makeBeam() {
-  const geo = new THREE.CylinderGeometry(1.85, 0.08, 18, 24, 1, true)
-  geo.translate(0, 9, 0)
+  const geo = new THREE.CylinderGeometry(0.28, 0.02, 14, 16, 1, true)
+  geo.translate(0, 7, 0)
   const mat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -1135,9 +1157,9 @@ function makeBeam() {
     fragmentShader: `
       varying vec2 vUv;
       void main() {
-        float rise = 1.0 - smoothstep(0.08, 0.92, vUv.y);
-        float soft = smoothstep(0.0, 0.14, vUv.y);
-        float alpha = rise * soft * 0.16;
+        float rise = 1.0 - smoothstep(0.15, 0.95, vUv.y);
+        float soft = smoothstep(0.0, 0.22, vUv.y);
+        float alpha = rise * soft * 0.055;
         vec3 col = mix(vec3(1.0, 0.94, 0.75), vec3(1.0, 0.84, 0.5), vUv.y);
         gl_FragColor = vec4(col, alpha);
       }

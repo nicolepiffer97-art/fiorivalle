@@ -439,7 +439,7 @@ function grow(world, dt) {
     }
     if (!kind) continue
     if (wet < need) {
-      if (wet > need * 0.45 && sprouts.length < 18) {
+      if (wet > need * 0.82 && sprouts.length < 8) {
         sprouts.push({ x: x * CELL, z: z * CELL, kind, k: clamp(wet / need, 0, 1) })
       }
       continue
@@ -487,7 +487,7 @@ function flatDry(world, ix, iz) {
   }
   if (max - min > 0.16) return false
   for (const p of world.plants) {
-    if (p.kind === 'tree' && Math.hypot(p.ix - ix, p.iz - iz) < 2.4) return false
+    if (p.kind === 'tree' && Math.hypot(p.ix - ix, p.iz - iz) < 6.4) return false
   }
   const dist = distToWater(world, ix, iz)
   if (dist < 2 || dist > 8) return false
@@ -615,7 +615,7 @@ function stampLine(world, x0, z0, x1, z1) {
       world.wear[i] = Math.min(1.4, world.wear[i] + 0.55)
       if (crossed) {
         const span = Math.hypot(x - crossed.x, z - crossed.z)
-        if (span < 2.6 && span > 0.4) {
+        if (span < 3.8 && span > 0.45) {
           const yaw = Math.atan2(x - crossed.x, z - crossed.z)
           const id = `${crossed.ix},${crossed.iz}`
           if (!world.bridges.some((b) => b.id === id)) {
